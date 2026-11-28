@@ -16,6 +16,8 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod ai;
+mod archive;
+pub use archive::{ArchiveCandidate, ArchiveSwap, PendingArchive};
 mod edits;
 mod images;
 mod migrations;
@@ -294,7 +296,7 @@ fn escape_like(s: &str) -> String {
         .replace('_', r"\_")
 }
 
-fn build_tree(path: &str, name: &str, nodes: &BTreeMap<String, i64>) -> FolderNode {
+fn build_tree(path: &str, name: &str, nodes: &BTreeMap<String, (i64, i64)>) -> FolderNode {
     let prefix = paths::child_prefix(path);
     // Direkte Kinder: Einträge unter `prefix` ohne weiteren Trenner.
     let mut children: Vec<FolderNode> = nodes
@@ -304,13 +306,15 @@ fn build_tree(path: &str, name: &str, nodes: &BTreeMap<String, i64>) -> FolderNo
         .map(|(k, _)| build_tree(k, &k[prefix.len()..], nodes))
         .collect();
     children.sort_by_key(|c| c.name.to_lowercase());
-    let count = nodes.get(path).copied().unwrap_or(0);
+    let (count, archived) = nodes.get(path).copied().unwrap_or((0, 0));
     let total = count + children.iter().map(|c| c.total).sum::<i64>();
+    let archived = archived + children.iter().map(|c| c.archived).sum::<i64>();
     FolderNode {
         path: path.to_string(),
         name: name.to_string(),
         count,
         total,
+        archived,
         children,
     }
 }
@@ -342,6 +346,40 @@ pub(crate) mod tests_support {
             0,
             "{step}: verwaist"
         );
+    }
+
+    /// Katalog im Speicher mit dem Quellordner `root` und Fotos unter den
+    /// Pfaden `rel` (relativ, mit „/“; die Dateien müssen nicht existieren).
+    /// Liefert den Katalog, den Pfad des Quellordners laut Katalog und die IDs.
+    pub fn catalog_with_images(root: &Path, rel: &[&str]) -> (Catalog, String, Vec<i64>) {
+        let mut cat = Catalog::open_in_memory().unwrap();
+        let r = cat.add_root(root).unwrap();
+        let ids = cat
+            .with_tx(|tx| {
+                let mut ids = Vec::new();
+                for (i, p) in rel.iter().enumerate() {
+                    let full = p
+                        .split('/')
+                        .fold(std::path::PathBuf::from(&r.path), |a, c| a.join(c));
+                    let (ext, kind) = crate::formats::classify(&full).unwrap();
+                    let img = NewImage {
+                        root_id: r.id,
+                        path: full.to_string_lossy().into_owned(),
+                        dir: full.parent().unwrap().to_string_lossy().into_owned(),
+                        file_name: full.file_name().unwrap().to_string_lossy().into_owned(),
+                        ext,
+                        kind,
+                        size: 1000 + i as i64,
+                        mtime: 10,
+                        quick_hash: format!("h{i}"),
+                        meta: Default::default(),
+                    };
+                    ids.push(Catalog::insert_image(tx, &img)?);
+                }
+                Ok(ids)
+            })
+            .unwrap();
+        (cat, r.path, ids)
     }
 
     /// Legt `n` Bilder mit fertigem Thumbnail an und liefert ihre IDs.

@@ -16,6 +16,7 @@ use image::{DynamicImage, ImageFormat};
 use lumenkorn_develop::repair::{NoRepairs, RepairFiles, RepairSource};
 use lumenkorn_develop::{DevelopParams, MaskSource, NoMasks, RenderOptions, Source};
 use rayon::prelude::*;
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -649,6 +650,15 @@ fn decode_embedded_preview(path: &Path, min_edge: u32) -> Result<DynamicImage> {
 /// Größte eingebettete Vorschau, die dekodiert wird (Mittelformat-Sensoren
 /// haben gut 100 MP)
 const MAX_PREVIEW_PIXELS: u64 = 160_000_000;
+/// So oft kommt eine Vorschaugröße nur bei Kacheln vor
+const TILE_REPEATS: usize = 4;
+
+/// Eingebettete Vorschau eines RAWs in Sensorlage, die kleinste mit mindestens
+/// `min_edge` Pixeln Kante, sonst die größte (für das Archiv-DNG). `None`
+/// ohne brauchbare Vorschau.
+pub fn embedded_preview(path: &Path, min_edge: u32) -> Option<DynamicImage> {
+    decode_embedded_preview(path, min_edge).ok()
+}
 
 /// Dekodiert die kleinste eingebettete Vorschau mit mindestens `min_edge`
 /// Pixeln Kante, sonst die größte. `only_sufficient`: nur eine ausreichend
@@ -670,6 +680,18 @@ fn best_preview(data: &[u8], min_edge: u32, only_sufficient: bool) -> Option<Dyn
         })
         .filter(|(_, edge)| !only_sufficient || *edge >= min_edge)
         .collect();
+    // Kacheln eines verlustbehafteten DNG (Lumenkorn, Adobe) sind JPEGs gleicher
+    // Größe, jede nur ein Ausschnitt: nie als Vorschau nehmen. Echte Vorschauen
+    // gibt es höchstens zwei, drei je Datei, alle verschieden groß.
+    let mut sizes: HashMap<(u32, u32), usize> = HashMap::new();
+    for (c, _) in &candidates {
+        if let Some(s) = jpeg_size(c) {
+            *sizes.entry(s).or_default() += 1;
+        }
+    }
+    candidates.retain(|(c, _)| {
+        jpeg_size(c).is_none_or(|s| sizes.get(&s).copied().unwrap_or(0) < TILE_REPEATS)
+    });
     // Passende aufsteigend, danach die zu kleinen absteigend
     candidates.sort_by_key(|(_, edge)| {
         if *edge >= min_edge {
@@ -993,6 +1015,61 @@ mod tests {
     fn sample_jpeg(w: u32, h: u32) -> Vec<u8> {
         let img = RgbImage::from_fn(w, h, |x, y| Rgb([(x % 256) as u8, (y % 256) as u8, 128]));
         encode_jpeg(&DynamicImage::ImageRgb8(img), 90).unwrap()
+    }
+
+    /// Echte RAWs (`LUMENKORN_TEST_RAW`): Die Kameravorschau kommt verkleinert
+    /// ins Archiv-DNG, und Vorschaubilder stammen danach aus ihr – für Raster,
+    /// große Vorschau und Import-Vorschau, nie aus einer Kachel
+    #[test]
+    fn archived_raw_keeps_camera_preview() {
+        let Ok(dir) = std::env::var("LUMENKORN_TEST_RAW") else {
+            return;
+        };
+        let out = tempfile::tempdir().unwrap();
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            let p = e.path();
+            let Some((_, ImageKind::Raw)) = crate::formats::classify(&p) else {
+                continue;
+            };
+            let Some(camera) = embedded_preview(&p, 2560) else {
+                continue;
+            };
+            let src = lumenkorn_develop::archive::ArchiveSource::from_raw(&p).unwrap();
+            let data = src.encode(Some(&camera), 90, None).unwrap();
+            let archived = out.path().join("a.dng");
+            std::fs::write(&archived, data).unwrap();
+            let edge = camera.width().max(camera.height()).min(2560);
+            for want in [240, 512, 2048] {
+                let got = decode_embedded_preview(&archived, want).unwrap();
+                assert_eq!(
+                    got.width().max(got.height()),
+                    edge,
+                    "{} bei {want}",
+                    p.display()
+                );
+            }
+        }
+    }
+
+    /// Kacheln eines verlustbehafteten DNG (viele JPEGs gleicher Größe) gelten
+    /// nie als Vorschau, auch wenn eine kleine verlangt ist
+    #[test]
+    fn dng_tiles_are_no_preview() {
+        let tile = sample_jpeg(512, 512);
+        assert!(tile.len() >= 8 * 1024, "{}", tile.len());
+        let preview = sample_jpeg(1600, 1000);
+        let mut data = b"II*\0\0\0\0\0".to_vec();
+        for _ in 0..6 {
+            data.extend_from_slice(&tile);
+        }
+        data.extend_from_slice(&preview);
+        let img = best_preview(&data, 240, false).unwrap();
+        assert_eq!((img.width(), img.height()), (1600, 1000));
+        // Zwei gleich große sind noch keine Kacheln
+        let mut two = b"II*\0\0\0\0\0".to_vec();
+        two.extend_from_slice(&tile);
+        two.extend_from_slice(&tile);
+        assert_eq!(best_preview(&two, 240, false).unwrap().width(), 512);
     }
 
     /// Marker-Kette ohne Ende: Die Suche gibt auf, statt bis zum Dateiende zu laufen.

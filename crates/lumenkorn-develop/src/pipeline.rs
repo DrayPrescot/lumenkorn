@@ -204,6 +204,21 @@ fn prepare_source(
     }
 }
 
+/// Rauschreduzierung, Reparaturen und Objektivkorrektur wie beim Entwickeln –
+/// sonst nichts, und ohne Zwischenspeicher. Ausgangsbasis der Super-Auflösung
+/// ([`crate::superres`]): Alles danach (Weißabgleich, Belichtung …) bleibt
+/// einstellbar. `img` ist das Quellbild, `lens` dessen Objektivprofil.
+pub(crate) fn prepare_in_place(
+    img: &mut ImageF32,
+    lens: Option<&crate::lens::LensProfile>,
+    params: &DevelopParams,
+    opts: &RenderOptions,
+) {
+    let p = params.sanitized();
+    let lens = p.lens_correction.then_some(lens).flatten();
+    prepare_source(img, &p, opts, lens);
+}
+
 /// Entrauschte Fassung, die eingemischt wird (Rauschreduzierung an und die
 /// Fassung passt zum Bild).
 fn denoised_for<'a>(

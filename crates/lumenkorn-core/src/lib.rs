@@ -6,6 +6,7 @@
 //! Dadurch lässt es sich auf Desktop und Android identisch verwenden und
 //! ohne GUI testen.
 
+pub mod archive;
 pub mod catalog;
 pub mod docstore;
 pub mod error;

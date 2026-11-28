@@ -23,6 +23,8 @@
   import PresetDialog from "./components/PresetDialog.svelte";
   import AlbumDialog from "./components/AlbumDialog.svelte";
   import CullDialog from "./components/CullDialog.svelte";
+  import ArchiveDialog from "./components/ArchiveDialog.svelte";
+  import SuperresDialog from "./components/SuperresDialog.svelte";
   import AlbumView from "./components/AlbumView.svelte";
   import SlideshowDialog from "./components/SlideshowDialog.svelte";
   import SlideshowView from "./components/SlideshowView.svelte";
@@ -36,6 +38,8 @@
   import { dev } from "./lib/develop.svelte";
   import { lib } from "./lib/store.svelte";
   import { originals } from "./lib/originals.svelte";
+  import { archive } from "./lib/archive.svelte";
+  import { superres } from "./lib/superres.svelte";
   import { t } from "./lib/i18n";
 
   let sidebarOpen = $state(false); // nur schmale Bildschirme
@@ -256,6 +260,14 @@
   <CullDialog scope={lib.cull.scope} title={lib.cull.title} onclose={() => (lib.cull = null)} />
 {/if}
 
+{#if superres.dialog}
+  <SuperresDialog ids={superres.dialog} onclose={() => (superres.dialog = null)} />
+{/if}
+
+{#if archive.dialog}
+  <ArchiveDialog path={archive.dialog.path} name={archive.dialog.name} onclose={() => (archive.dialog = null)} />
+{/if}
+
 {#if lib.merge}
   <MergeDialog kind={lib.merge.kind} ids={lib.merge.ids} onclose={() => (lib.merge = null)} />
 {/if}
@@ -289,6 +301,21 @@
 {:else if originals.progress && !originals.progress.finished}
   <div class="toast" role="status">
     {t("Übernehme ins Original {done} von {total}", { done: originals.progress.done + 1, total: originals.progress.total })}{originals.progress.current ? `: ${originals.progress.current}` : ""}
+  </div>
+{:else if superres.progress && !superres.progress.finished}
+  {@const sp = superres.progress}
+  <div class="toast archive" role="status">
+    <span>
+      {t("Super-Auflösung {done} von {total}", { done: sp.done + 1, total: sp.total })}{sp.current ? `: ${sp.current}` : ""}{sp.tilesTotal ? ` · ${Math.round((100 * sp.tilesDone) / sp.tilesTotal)} %` : ""}
+    </span>
+    <button class="btn quiet" onclick={() => superres.cancel()}>{t("Abbrechen")}</button>
+  </div>
+{:else if archive.progress && !archive.progress.finished}
+  <div class="toast archive" role="status">
+    <span>
+      {t("Archiviere {done} von {total}", { done: archive.progress.done + 1, total: archive.progress.total })}{archive.progress.current ? `: ${archive.progress.current}` : ""}
+    </span>
+    <button class="btn quiet" onclick={() => archive.cancel()}>{t("Abbrechen")}</button>
   </div>
 {:else if lib.importRunning && lib.importProgress && !lib.importOpen}
   <div class="toast" role="status">
@@ -341,6 +368,17 @@
   }
   .toast.error {
     border-color: var(--reject);
+  }
+  .toast.archive {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .toast.archive span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   @media (max-width: 800px) {

@@ -22,6 +22,7 @@
 //! Grafikkarte ([`gpu`], wgpu-Compute-Shader mit denselben Formeln).
 //! [`render_auto`] wählt und fällt bei GPU-Problemen auf die CPU zurück.
 
+pub mod archive;
 pub mod auto;
 pub mod capture_sharpen;
 pub mod color;
@@ -51,6 +52,7 @@ pub mod raster;
 pub mod repair;
 pub mod source;
 pub mod style;
+pub mod superres;
 pub mod tiff_dims;
 pub mod wb;
 

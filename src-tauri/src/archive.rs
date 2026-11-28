@@ -1,0 +1,520 @@
+//! Ordner archivieren: Die Fotos eines Ordners (samt Unterordnern) werden durch
+//! stark komprimierte Fassungen ersetzt, die Originale kommen in den Papierkorb
+//! oder werden endgültig gelöscht. Bewertung, Schlagworte, Personen, Orte und
+//! Bearbeitung bleiben, die Bearbeitung wirkt wie vorher und bleibt einstellbar.
+//!
+//! Was in die Datei kommt: `lumenkorn_develop::archive` (RAW und lineares EXR
+//! als verlustbehaftetes DNG mit allem, was die Entwicklung aus dem RAW
+//! braucht; JPEG neu komprimiert; PNG, TIFF, WebP als JPEG). Jede neue Fassung
+//! wird geprüft, bevor sie das Original ersetzt; spart sie weniger als
+//! [`MIN_SAVING`], bleibt das Original. Den Tausch von Datei und Katalog
+//! übernimmt `lumenkorn_core::archive`. KI-Agenten haben keinen Zugang (kein
+//! MCP-Werkzeug).
+
+use crate::AppState;
+use crate::worker::Job;
+use lumenkorn_core::LockExt;
+use lumenkorn_core::catalog::ArchiveCandidate;
+use lumenkorn_core::formats::ImageKind;
+use lumenkorn_core::{Error, archive};
+use lumenkorn_develop::archive::{self as encode, ArchiveQuality, ArchiveSource};
+use lumenkorn_develop::i18n::tr_s;
+use lumenkorn_develop::tr;
+use serde::Serialize;
+use std::io::Write;
+use std::path::Path;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+/// So viel muss eine neue Fassung mindestens sparen, sonst bleibt das Original
+/// (ein schon kompaktes JPEG würde sonst nur schlechter)
+const MIN_SAVING: f64 = 0.15;
+/// Kantenlänge der Vorschau, die aus dem RAW ins Archiv-DNG übernommen wird
+const PREVIEW_EDGE: u32 = 2560;
+
+/// Was mit einem Foto geschieht
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Plan {
+    /// RAW (auch DNG) → Archiv-DNG
+    Raw,
+    /// Lineares EXR → Archiv-DNG
+    Exr,
+    /// JPEG neu komprimieren
+    Jpeg,
+    /// PNG, TIFF, WebP → JPEG
+    Raster,
+}
+
+fn plan_for(c: &ArchiveCandidate) -> Option<Plan> {
+    if c.kind == ImageKind::Raw {
+        return Some(Plan::Raw);
+    }
+    match c.ext.to_ascii_lowercase().as_str() {
+        "exr" => Some(Plan::Exr),
+        "jpg" | "jpeg" | "jpe" | "jfif" => Some(Plan::Jpeg),
+        "png" | "tif" | "tiff" | "webp" => Some(Plan::Raster),
+        _ => None,
+    }
+}
+
+/// Noch zu archivieren: vorhanden, nicht schon archiviert, Format bekannt
+fn todo(c: &ArchiveCandidate) -> Option<Plan> {
+    if c.missing || c.archived_from.is_some() {
+        return None;
+    }
+    plan_for(c)
+}
+
+/// Vor dem Archivieren: was im Ordner liegt und was schon archiviert ist
+#[derive(Serialize, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveSummary {
+    /// Fotos im Ordner samt Unterordnern (ohne fehlende)
+    photos: usize,
+    /// Davon zu archivieren, je Art
+    raw: usize,
+    jpeg: usize,
+    other: usize,
+    /// Größe der zu archivierenden Dateien
+    bytes: u64,
+    /// Schon archiviert, Größe davor und jetzt
+    archived: usize,
+    archived_before: u64,
+    archived_after: u64,
+    trash_supported: bool,
+}
+
+fn summarize(candidates: &[ArchiveCandidate]) -> ArchiveSummary {
+    let mut s = ArchiveSummary {
+        trash_supported: crate::cull::trash_supported(),
+        ..Default::default()
+    };
+    for c in candidates.iter().filter(|c| !c.missing) {
+        s.photos += 1;
+        if let Some(before) = c.archived_from {
+            s.archived += 1;
+            s.archived_before += before.max(0) as u64;
+            s.archived_after += c.size.max(0) as u64;
+            continue;
+        }
+        match plan_for(c) {
+            Some(Plan::Raw | Plan::Exr) => s.raw += 1,
+            Some(Plan::Jpeg) => s.jpeg += 1,
+            Some(Plan::Raster) => s.other += 1,
+            None => continue,
+        }
+        s.bytes += c.size.max(0) as u64;
+    }
+    s
+}
+
+#[tauri::command(async)]
+pub fn archive_summary(state: State<AppState>, path: String) -> Result<ArchiveSummary, Error> {
+    let candidates = state.catalog.locked().archive_candidates(&path)?;
+    Ok(summarize(&candidates))
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+struct ArchiveProgress {
+    done: usize,
+    total: usize,
+    current: Option<String>,
+    failed: Vec<String>,
+    /// Ersetzte Fotos
+    archived: usize,
+    /// Fotos, bei denen es sich nicht lohnte (bleiben, gelten als archiviert)
+    kept: usize,
+    /// Größe der ersetzten Fotos vorher und nachher
+    before: u64,
+    after: u64,
+    finished: bool,
+    cancelled: bool,
+}
+
+/// Archivieren und Übernahme ins Original, Wiederherstellen und Export schließen
+/// einander aus (alle ersetzen bzw. schreiben Dateien in voller Auflösung).
+fn claim_files(app: &AppHandle) -> Result<crate::task::Claim, Error> {
+    crate::task::claim(app, |t| &t.export)
+}
+
+/// Archiviert die Fotos im Ordner `path` samt Unterordnern, im Hintergrund.
+/// Fortschritt per `archive-progress`.
+#[tauri::command(async)]
+pub fn archive_folder(
+    app: AppHandle,
+    path: String,
+    quality: ArchiveQuality,
+    to_trash: bool,
+) -> Result<(), Error> {
+    if to_trash && !crate::cull::trash_supported() {
+        return Err(Error::Invalid(
+            tr_s(
+                "Auf diesem System gibt es keinen Papierkorb.",
+                "There is no trash on this system.",
+            )
+            .into(),
+        ));
+    }
+    let candidates: Vec<ArchiveCandidate> = app
+        .state::<AppState>()
+        .catalog
+        .locked()
+        .archive_candidates(&path)?
+        .into_iter()
+        .filter(|c| todo(c).is_some())
+        .collect();
+    claim_files(&app)?
+        .full_res()?
+        .spawn("archive", move |app, claim| {
+            let state = app.state::<AppState>();
+            let mut p = ArchiveProgress {
+                total: candidates.len(),
+                ..Default::default()
+            };
+            let mut changed = Vec::new();
+            for (i, c) in candidates.iter().enumerate() {
+                if claim.task().cancelled() {
+                    p.cancelled = true;
+                    break;
+                }
+                let name = Path::new(&c.path)
+                    .file_name()
+                    .map_or_else(|| c.path.clone(), |n| n.to_string_lossy().into_owned());
+                p.done = i;
+                p.current = Some(name.clone());
+                let _ = app.emit("archive-progress", p.clone());
+                match crate::task::catch_panic(|| archive_one(&state, c, quality, to_trash)) {
+                    Ok(Outcome::Archived { before, after }) => {
+                        p.archived += 1;
+                        p.before += before;
+                        p.after += after;
+                        changed.push(c.id);
+                    }
+                    Ok(Outcome::Kept) => p.kept += 1,
+                    Ok(Outcome::Skipped) => {}
+                    Err(e) => {
+                        log::warn!("Archivieren {}: {e}", c.path);
+                        p.failed.push(format!("{name}: {e}"));
+                        // Nach einem Fehler mitten im Tausch: sauberen Stand herstellen
+                        archive::recover(&state.catalog, c.root_id, true);
+                    }
+                }
+                // Speicher nach jedem RAW zurückgeben (bis ~1,5 GB je Foto)
+                lumenkorn_develop::release_large_caches();
+            }
+            state.worker.submit(Job::Thumbs);
+            log::info!(
+                "Archiviert: {} von {} ersetzt, {} blieben, {} Fehler, {} → {} MB{}",
+                p.archived,
+                p.total,
+                p.kept,
+                p.failed.len(),
+                p.before / 1_000_000,
+                p.after / 1_000_000,
+                if p.cancelled { ", abgebrochen" } else { "" }
+            );
+            let _ = app.emit("catalog-updated", ());
+            if !changed.is_empty() {
+                let _ = app.emit("develop-external", serde_json::json!({ "ids": changed }));
+            }
+            // Wer „fertig“ meldet, gibt die Aufgabe vorher frei
+            drop(claim);
+            p.done = p.total;
+            p.current = None;
+            p.finished = true;
+            let _ = app.emit("archive-progress", p);
+        })
+}
+
+/// Bricht das Archivieren vor dem nächsten Foto ab.
+#[tauri::command]
+pub fn archive_cancel(state: State<AppState>) {
+    state.tasks.export.cancel();
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Outcome {
+    Archived {
+        before: u64,
+        after: u64,
+    },
+    /// Lohnte nicht; bleibt, gilt als archiviert
+    Kept,
+    /// Eignet sich nicht (Transparenz, CMYK-JPEG …); bleibt unverändert
+    Skipped,
+}
+
+/// Ein Foto archivieren
+fn archive_one(
+    state: &AppState,
+    c: &ArchiveCandidate,
+    quality: ArchiveQuality,
+    to_trash: bool,
+) -> Result<Outcome, String> {
+    let Some(plan) = todo(c) else {
+        return Ok(Outcome::Skipped);
+    };
+    let photo = Path::new(&c.path);
+    let size = std::fs::metadata(photo)
+        .map_err(|e| tr!("Datei nicht lesbar: {e}", "File not readable: {e}"))?
+        .len();
+    // Seit dem letzten Abgleich von außen geändert: Der Katalog kennt die Datei
+    // nicht so, wie sie ist
+    if size as i64 != c.size {
+        return Err(tr_s(
+            "Die Datei wurde verändert – bitte den Ordner neu einlesen.",
+            "The file has changed – please rescan the folder.",
+        )
+        .into());
+    }
+    let e = |e: lumenkorn_develop::Error| e.to_string();
+    let meta = || {
+        let cat = state.catalog.locked();
+        let mut meta = cat
+            .export_meta(c.id)
+            .inspect_err(|err| log::warn!("Metadaten für {}: {err}", c.id))
+            .unwrap_or_default();
+        meta.gps = cat.location(c.id).ok().flatten().map(|l| (l.lat, l.lon));
+        meta
+    };
+    let raw_change = archive::Change {
+        ext: "dng".into(),
+        kind: ImageKind::Raw,
+        orientation: None,
+    };
+    // Neue Fassung erzeugen (ohne Katalogsperre)
+    let (data, change, check) = match plan {
+        Plan::Raw => {
+            if encode::is_archive_file(photo) {
+                return keep(state, c);
+            }
+            let src = ArchiveSource::from_raw(photo).map_err(e)?;
+            let preview = lumenkorn_core::thumbs::embedded_preview(photo, PREVIEW_EDGE);
+            let fp = src.fingerprint();
+            let data = src
+                .encode(preview.as_ref(), quality.dng(), Some(&meta()))
+                .map_err(e)?;
+            (data, raw_change, Check::Dng(Box::new(fp)))
+        }
+        Plan::Exr => {
+            let Some(src) = ArchiveSource::from_exr(photo).map_err(e)? else {
+                return Ok(Outcome::Skipped);
+            };
+            let fp = src.fingerprint();
+            let data = src.encode(None, quality.dng(), Some(&meta())).map_err(e)?;
+            (data, raw_change, Check::Dng(Box::new(fp)))
+        }
+        Plan::Jpeg => {
+            let dims = lumenkorn_develop::raster::dimensions(photo).map_err(|e| e.to_string())?;
+            let Some(data) = encode::recompress_jpeg(photo, quality.jpeg()).map_err(e)? else {
+                return Ok(Outcome::Skipped);
+            };
+            let change = archive::Change {
+                ext: c.ext.clone(),
+                kind: ImageKind::Raster,
+                orientation: None,
+            };
+            (data, change, Check::Size(dims))
+        }
+        Plan::Raster => {
+            let o = c.orientation.unwrap_or(1).clamp(1, 8) as u16;
+            let (w, h) = lumenkorn_develop::raster::dimensions(photo).map_err(|e| e.to_string())?;
+            let Some(data) =
+                encode::raster_to_jpeg(photo, o, quality.jpeg(), Some(&meta())).map_err(e)?
+            else {
+                return Ok(Outcome::Skipped);
+            };
+            let change = archive::Change {
+                ext: "jpg".into(),
+                kind: ImageKind::Raster,
+                // Aufgerichtet gespeichert
+                orientation: Some(1),
+            };
+            let dims = if (5..=8).contains(&o) { (h, w) } else { (w, h) };
+            (data, change, Check::Size(dims))
+        }
+    };
+    if data.len() as f64 > size as f64 * (1.0 - MIN_SAVING) {
+        return keep(state, c);
+    }
+    // Ziel: gleicher Name oder neue Endung, nie eine vergebene Datei
+    let target = archive::target_path(photo, &change.ext, |p| {
+        std::fs::symlink_metadata(p).is_ok()
+            || state
+                .catalog
+                .locked()
+                .library_paths(&[p.to_string_lossy().into_owned()])
+                .map_or(true, |s| !s.is_empty())
+    })
+    .ok_or_else(|| {
+        tr!(
+            "Kein freier Name für {}",
+            "No free name for {}",
+            photo.display()
+        )
+    })?;
+    let staging = archive::staging_path(&target);
+    let written = write_durable(&staging, &data);
+    let after = data.len() as u64;
+    drop(data);
+    if let Err(err) = written.and_then(|()| check.verify(&staging)) {
+        let _ = std::fs::remove_file(&staging);
+        return Err(err);
+    }
+    // Datei und Katalog gehören zusammen: Das Beenden wartet
+    let _critical = crate::exit::critical();
+    archive::commit(
+        &state.catalog,
+        c,
+        &staging,
+        &target,
+        &change,
+        to_trash,
+        &crate::cull::remove,
+    )?;
+    state.cache.remove(c.id);
+    state.develop.forget(c.id);
+    Ok(Outcome::Archived {
+        before: size,
+        after,
+    })
+}
+
+/// Lohnt nicht: Original bleibt, gilt als archiviert
+fn keep(state: &AppState, c: &ArchiveCandidate) -> Result<Outcome, String> {
+    state
+        .catalog
+        .locked()
+        .archive_mark_unchanged(c)
+        .map_err(|e| e.to_string())?;
+    Ok(Outcome::Kept)
+}
+
+/// Prüfung der neuen Fassung, bevor sie das Original ersetzt
+enum Check {
+    /// Archiv-DNG: wie Lumenkorn es lädt, mit dem Ausgangsbild vergleichen
+    Dng(Box<encode::Fingerprint>),
+    /// JPEG: lesbar, mit diesen Maßen
+    Size((u32, u32)),
+}
+
+impl Check {
+    fn verify(&self, file: &Path) -> Result<(), String> {
+        match self {
+            Check::Dng(fp) => encode::verify(file, fp).map_err(|e| e.to_string()),
+            Check::Size(want) => {
+                let got = lumenkorn_develop::raster::dimensions(file).map_err(|e| e.to_string())?;
+                if got != *want {
+                    return Err(tr!(
+                        "Neue Fassung hat {}×{} statt {}×{} Pixel",
+                        "New version has {}×{} instead of {}×{} pixels",
+                        got.0,
+                        got.1,
+                        want.0,
+                        want.1
+                    ));
+                }
+                // Ganz dekodieren: Ein Fehler in den Bilddaten zeigt sich erst hier
+                lumenkorn_develop::raster::open(file)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            }
+        }
+    }
+}
+
+/// Zwischendatei schreiben und auf die Platte bringen, bevor das Original geht
+fn write_durable(path: &Path, data: &[u8]) -> Result<(), String> {
+    let res = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(path)?;
+        f.write_all(data)?;
+        f.sync_all()
+    })();
+    if let Err(e) = res {
+        let _ = std::fs::remove_file(path);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cand(path: &str, kind: ImageKind, ext: &str) -> ArchiveCandidate {
+        ArchiveCandidate {
+            id: 1,
+            root_id: 1,
+            path: path.into(),
+            kind,
+            ext: ext.into(),
+            size: 100,
+            mtime: 0,
+            quick_hash: String::new(),
+            orientation: None,
+            missing: false,
+            archived_from: None,
+        }
+    }
+
+    #[test]
+    fn plans_by_type() {
+        assert_eq!(todo(&cand("a.CR3", ImageKind::Raw, "cr3")), Some(Plan::Raw));
+        assert_eq!(todo(&cand("a.dng", ImageKind::Raw, "dng")), Some(Plan::Raw));
+        assert_eq!(
+            todo(&cand("a.exr", ImageKind::Raster, "exr")),
+            Some(Plan::Exr)
+        );
+        assert_eq!(
+            todo(&cand("a.JPG", ImageKind::Raster, "JPG")),
+            Some(Plan::Jpeg)
+        );
+        assert_eq!(
+            todo(&cand("a.tif", ImageKind::Raster, "tif")),
+            Some(Plan::Raster)
+        );
+        assert_eq!(
+            todo(&cand("a.webp", ImageKind::Raster, "webp")),
+            Some(Plan::Raster)
+        );
+        let mut done = cand("a.jpg", ImageKind::Raster, "jpg");
+        done.archived_from = Some(500);
+        assert_eq!(todo(&done), None);
+        let mut gone = cand("a.jpg", ImageKind::Raster, "jpg");
+        gone.missing = true;
+        assert_eq!(todo(&gone), None);
+    }
+
+    #[test]
+    fn summary_counts_what_is_left() {
+        let mut archived = cand("d.dng", ImageKind::Raw, "dng");
+        archived.archived_from = Some(1000);
+        archived.size = 250;
+        let mut missing = cand("e.jpg", ImageKind::Raster, "jpg");
+        missing.missing = true;
+        let s = summarize(&[
+            cand("a.cr3", ImageKind::Raw, "cr3"),
+            cand("b.jpg", ImageKind::Raster, "jpg"),
+            cand("c.png", ImageKind::Raster, "png"),
+            archived,
+            missing,
+        ]);
+        assert_eq!(
+            (s.photos, s.raw, s.jpeg, s.other, s.bytes),
+            (4, 1, 1, 1, 300)
+        );
+        assert_eq!(
+            (s.archived, s.archived_before, s.archived_after),
+            (1, 1000, 250)
+        );
+    }
+
+    #[test]
+    fn durable_write_leaves_nothing_on_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("x.tmp");
+        write_durable(&p, b"abc").unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"abc");
+        assert!(write_durable(&tmp.path().join("fehlt").join("x.tmp"), b"abc").is_err());
+    }
+}

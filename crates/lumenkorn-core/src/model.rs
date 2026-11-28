@@ -24,6 +24,8 @@ pub struct FolderNode {
     pub count: i64,
     /// Bilder inklusive aller Unterordner.
     pub total: i64,
+    /// Davon archiviert (`catalog/archive.rs`), inklusive aller Unterordner.
+    pub archived: i64,
     pub children: Vec<FolderNode>,
 }
 

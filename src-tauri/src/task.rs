@@ -69,8 +69,8 @@ impl Task {
 
 /// Alle Hintergrundarbeiten, die nur einmal gleichzeitig laufen.
 pub struct Tasks {
-    /// Export, Album-Export und Übernahme ins Original (schreiben alle in Ordner des
-    /// Nutzers). Zwei Exporte gleichzeitig verdoppelten den Speicherbedarf, und das
+    /// Export, Album-Export, Übernahme ins Original und Archivieren (schreiben alle
+    /// in Ordner des Nutzers). Zwei Exporte gleichzeitig verdoppelten den Speicherbedarf, und das
     /// Aufräumen am Ende des ersten gäbe Puffer des zweiten frei. Übernehmen und
     /// Wiederherstellen gleichzeitig könnten eine Sicherung löschen, während das
     /// andere die Datei ohne neue Sicherung ersetzt.
@@ -81,6 +81,8 @@ pub struct Tasks {
     pub import: Task,
     /// KI-Rauschreduzierung
     pub denoise: Task,
+    /// Super-Auflösung (neue Dateien neben den Originalen)
+    pub superres: Task,
     /// KI-Reparatur (Entfernen)
     pub repair: Task,
     /// Hochladen zu Nextcloud
@@ -95,8 +97,8 @@ impl Default for Tasks {
     fn default() -> Self {
         Self {
             export: Task::new(
-                "Es läuft bereits ein Export oder eine Übernahme ins Original – bitte warten, bis er fertig ist.",
-                "An export or an apply to originals is already running – please wait until it has finished.",
+                "Es läuft bereits ein Export, eine Übernahme ins Original oder ein Archivieren – bitte warten, bis es fertig ist.",
+                "An export, an apply to originals or archiving is already running – please wait until it has finished.",
             ),
             merge: Task::new(
                 "Es werden bereits Fotos zusammengefügt.",
@@ -109,6 +111,10 @@ impl Default for Tasks {
             denoise: Task::new(
                 "Es wird bereits ein Foto entrauscht.",
                 "A photo is already being denoised.",
+            ),
+            superres: Task::new(
+                "Es läuft bereits eine Super-Auflösung.",
+                "Super resolution is already running.",
             ),
             repair: Task::new(
                 "Es läuft bereits eine Reparatur.",

@@ -83,21 +83,33 @@ impl Source {
             };
             (kind, apply_exif_orientation(img, orientation.unwrap_or(1)))
         } else if raw {
-            let (img, raw_orientation, opened) = decode_raw(path)?;
+            let (img, raw_orientation, opened) = decode_raw(path, max_edge)?;
             let o = orientation.unwrap_or(raw_orientation);
-            let size = img_size(&img, o);
-            lens = crate::lens::LensProfile::read_from(&opened.file, opened.meta.as_ref(), o, size)
-                .map(std::sync::Arc::new);
+            // Schon beim Dekodieren verkleinert: die Maße der Datei
+            let size = match opened.full {
+                Some((w, h)) if (5..=8).contains(&o) => (h, w),
+                Some(wh) => wh,
+                None => img_size(&img, o),
+            };
+            lens = match opened.archived_lens {
+                // Archiviertes RAW: Profil aus der Datei, in Sensorlage gespeichert
+                Some(saved) => saved.map(|l| l.oriented(o)),
+                None => {
+                    crate::lens::LensProfile::read_from(&opened.file, opened.meta.as_ref(), o, size)
+                }
+            }
+            .map(std::sync::Arc::new);
             full = Some(size);
             as_shot_kelvin = opened.kelvin;
             highlight_ev = opened.highlight_ev;
+            let kind = opened.kind;
             // Erst verkleinern, dann aufrichten: Bei Hochformat drehte sonst
             // jede Vorschau das volle Bild (bis 720 MB Kopie)
             let img = match max_edge {
                 Some(m) => img.into_downscaled(m),
                 None => img,
             };
-            (SourceKind::Raw, apply_exif_orientation(img, o))
+            (kind, apply_exif_orientation(img, o))
         } else {
             let img = crate::raster::open(path)?;
             let o = orientation.unwrap_or(1);
@@ -158,13 +170,25 @@ struct Opened {
     kelvin: Option<f32>,
     /// Lichterschutz der Kamera in Blendenstufen
     highlight_ev: f32,
+    /// Archiviertes RAW ([`crate::archive`]): das gespeicherte Objektivprofil
+    /// (in Sensorlage, `None`: keins). Ohne: aus der Datei lesen.
+    archived_lens: Option<Option<crate::lens::LensProfile>>,
+    /// Wie entwickelt wird: RAWs szenenbezogen; eine Super-Auflösung eines
+    /// Rasterbilds wie ein JPEG
+    kind: SourceKind,
+    /// Maße der Datei, wenn das Bild schon beim Dekodieren verkleinert wurde
+    full: Option<(usize, usize)>,
 }
 
 /// Entwickelt ein RAW bis zum szenenbezogenen, linearen sRGB wie darktable
 /// (siehe [`crate::dt::raw`]); Sonderfälle (Fuji SuperCCD, Vierfarb-Sensoren,
 /// Monochrom, fehlende Kameramatrix) rechnet rawler. Mit Eingangsschärfung
-/// (siehe [`crate::capture_sharpen`]).
-fn decode_raw(path: &Path) -> Result<(ImageF32, u16, Opened)> {
+/// (siehe [`crate::capture_sharpen`]). Ein archiviertes RAW liefert die
+/// gespeicherte Fassung, die schon so entwickelt und geschärft ist.
+/// `max_edge`: Eine verlustfreie Super-Auflösung wird dann schon beim Dekodieren
+/// verkleinert (sie hat viermal so viele Pixel wie das Original); alles andere
+/// wird in voller Größe dekodiert.
+fn decode_raw(path: &Path, max_edge: Option<usize>) -> Result<(ImageF32, u16, Opened)> {
     use rawler::decoders::RawDecodeParams;
     // Eine Öffnung und ein Lesen der Metadaten für Entwicklung und Objektivprofil
     let file = rawler::rawsource::RawSource::new(path)?;
@@ -175,6 +199,27 @@ fn decode_raw(path: &Path) -> Result<(ImageF32, u16, Opened)> {
                 "The image size in the file does not fit its file size or the free memory",
             )
             .into(),
+        ));
+    }
+    if let Some(info) = crate::archive::read_info(file.buf()) {
+        let img = crate::archive::decode(&file, &info, max_edge)?;
+        let full = (img.width != info.width).then_some((info.width, info.height));
+        return Ok((
+            img,
+            info.orientation,
+            Opened {
+                file,
+                meta: None,
+                kelvin: info.kelvin,
+                highlight_ev: info.highlight_ev,
+                archived_lens: Some(info.lens),
+                kind: if info.scene {
+                    SourceKind::Raw
+                } else {
+                    SourceKind::Raster
+                },
+                full,
+            },
         ));
     }
     let raw = rawler::decode(&file, &RawDecodeParams::default())?;
@@ -212,8 +257,35 @@ fn decode_raw(path: &Path) -> Result<(ImageF32, u16, Opened)> {
             meta,
             kelvin,
             highlight_ev,
+            archived_lens: None,
+            kind: SourceKind::Raw,
+            full: None,
         },
     ))
+}
+
+/// Ein RAW, wie [`Source::load`] es vor dem Aufrichten sieht, für das Archiv:
+/// Bild in Sensorlage, Lage laut Datei, Objektivprofil in Sensorlage,
+/// Kamera-Weißabgleich und Lichterschutz.
+pub(crate) fn decode_for_archive(path: &Path) -> Result<crate::archive::ArchiveSource> {
+    let (image, orientation, opened) = decode_raw(path, None)?;
+    let lens = match opened.archived_lens {
+        Some(saved) => saved,
+        None => crate::lens::LensProfile::read_from(
+            &opened.file,
+            opened.meta.as_ref(),
+            1,
+            (image.width, image.height),
+        ),
+    };
+    Ok(crate::archive::ArchiveSource {
+        image,
+        scene: opened.kind == SourceKind::Raw,
+        orientation,
+        lens,
+        kelvin: opened.kelvin,
+        highlight_ev: opened.highlight_ev,
+    })
 }
 
 /// rawler komplett: Sonderfälle (Fuji SuperCCD, Vierfarb-Sensoren, Monochrom).
@@ -295,7 +367,7 @@ mod tests {
         for f in files {
             let raw = rawler::decode_file(&f).unwrap();
             let dt = crate::dt::raw::applies(&raw);
-            let (img, _, _) = decode_raw(&f).unwrap();
+            let (img, _, _) = decode_raw(&f, None).unwrap();
             assert!(img.data.iter().flatten().all(|v| v.is_finite()), "{f:?}");
             let mean = img.data.iter().map(|p| p[1] as f64).sum::<f64>() / img.data.len() as f64;
             eprintln!(

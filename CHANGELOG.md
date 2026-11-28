@@ -6,6 +6,35 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.14] – 2026-11-28
+
+### Added
+- Super resolution (photo context menu → “Super resolution…”), like “Enhance → Super Resolution”
+  in Lightroom: doubles width and height with an AI model (2xNomosUni Compact by Philip Hofmann,
+  CC BY 4.0, 2.4 MB, converted to ONNX on your machine) and saves a new lossless DNG
+  (`Name-SR.dng`, 16-bit floating point) next to the original, which stays unchanged. The new photo
+  takes over the edit, AI masks, rating, keywords, metadata and place; noise reduction, repairs and
+  lens correction are built in, everything after them stays adjustable. The model was chosen after
+  comparing seven freely licensed models on photos from seven cameras for quality and speed.
+- Archive folders (folder context menu → “Archive…”): the photos of a folder and its subfolders
+  are replaced with strongly compressed versions to save space. Raw files (and linear EXR from
+  merging) become lossy DNG at roughly 15–40 % of their size, JPEGs are recompressed, PNG, TIFF
+  and WebP become JPEG. Ratings, keywords, people, places and edits are kept, and edits look the
+  same as before and can still be changed: the DNG holds the image as Lumenkorn develops it from
+  the raw, together with the lens profile, camera white balance and highlight protection. Every
+  new file is checked before it replaces the original; files that would shrink by less than 15 %
+  stay as they are. Originals go to the trash or are deleted for good. Three compression levels.
+  Archived folders get a mark in the folder tree. If Lumenkorn is closed in the middle, the next
+  scan finishes or undoes the swap, so a photo is never lost or listed twice.
+
+### Changed
+- Lossy DNG exports put their directories at the start of the file, so programs that only read
+  the beginning find the image size and metadata.
+
+### Fixed
+- The tiles of a lossy DNG could be taken for its preview when a small preview was asked for
+  (import preview of such a file).
+
 ## [1.2.13] – 2026-11-23
 
 ### Security

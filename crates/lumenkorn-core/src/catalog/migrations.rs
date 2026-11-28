@@ -340,6 +340,26 @@ pub(super) const MIGRATIONS: &[&str] = &[
     WHERE kind = 'raw'
       AND id IN (SELECT image_id FROM edits WHERE is_current = 1);
     "#,
+    // v32: Archivierte Fotos (`catalog/archive.rs`): Die Datei wurde durch eine
+    // stark komprimierte Fassung ersetzt. Solange `pending` gesetzt ist, werden
+    // die Dateien gerade getauscht; nach einem Absturz stellt `archive::recover`
+    // mit den Angaben zum Original den alten oder den neuen Stand her.
+    "CREATE TABLE archived (
+        image_id        INTEGER PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE,
+        original_path   TEXT NOT NULL,
+        original_ext    TEXT NOT NULL,
+        original_kind   TEXT NOT NULL,
+        original_size   INTEGER NOT NULL,
+        original_mtime  INTEGER NOT NULL,
+        original_hash   TEXT NOT NULL,
+        original_orientation INTEGER,
+        size            INTEGER NOT NULL,
+        pending         INTEGER NOT NULL DEFAULT 0,
+        to_trash        INTEGER NOT NULL DEFAULT 1,
+        pid             INTEGER NOT NULL DEFAULT 0,
+        created_at      INTEGER NOT NULL
+    );
+    CREATE INDEX archived_pending ON archived(pending) WHERE pending = 1;",
 ];
 
 /// v24: Metadaten, die der Nutzer geändert hat (`imagemeta.rs`). Ein Eintrag

@@ -142,15 +142,18 @@ impl Catalog {
     pub fn folder_tree(&self, root_id: i64) -> Result<FolderNode> {
         let root = self.root(root_id)?;
         let mut st = self.conn.prepare(
-            "SELECT dir, COUNT(*) FROM images WHERE root_id = ?1 AND missing = 0 GROUP BY dir",
+            "SELECT i.dir, COUNT(*), COUNT(a.image_id) FROM images i
+             LEFT JOIN archived a ON a.image_id = i.id AND a.pending = 0
+             WHERE i.root_id = ?1 AND i.missing = 0 GROUP BY i.dir",
         )?;
-        let counts: Vec<(String, i64)> = st
-            .query_map([root_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        let counts: Vec<(String, (i64, i64))> = st
+            .query_map([root_id], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
             .collect::<std::result::Result<_, _>>()?;
 
-        // Pfad -> direkte Anzahl. Zwischenordner ohne Bilder werden mit 0 ergänzt.
-        let mut nodes: BTreeMap<String, i64> = BTreeMap::new();
-        nodes.insert(root.path.clone(), 0);
+        // Pfad -> direkte Anzahl (Fotos, davon archiviert). Zwischenordner ohne
+        // Bilder werden mit 0 ergänzt.
+        let mut nodes: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+        nodes.insert(root.path.clone(), (0, 0));
         // Ordner von der Platte (auch leere) mit 0 Fotos
         let folders: Vec<String> = self
             .conn
@@ -159,12 +162,14 @@ impl Catalog {
             .collect::<std::result::Result<_, _>>()?;
         let counts = counts
             .into_iter()
-            .chain(folders.into_iter().map(|f| (f, 0)));
-        for (dir, n) in counts {
+            .chain(folders.into_iter().map(|f| (f, (0, 0))));
+        for (dir, (n, archived)) in counts {
             if !paths::is_within(&dir, &root.path) {
                 continue;
             }
-            *nodes.entry(dir.clone()).or_default() += n;
+            let e = nodes.entry(dir.clone()).or_default();
+            e.0 += n;
+            e.1 += archived;
             let mut cur = Path::new(&dir)
                 .parent()
                 .map(|p| p.to_string_lossy().into_owned());
@@ -172,7 +177,7 @@ impl Catalog {
                 if !paths::is_within(&p, &root.path) || nodes.contains_key(&p) {
                     break;
                 }
-                nodes.insert(p.clone(), 0);
+                nodes.insert(p.clone(), (0, 0));
                 cur = Path::new(&p)
                     .parent()
                     .map(|p| p.to_string_lossy().into_owned());

@@ -3,6 +3,7 @@
   import { api, faceUrl, isTauri, pickFolder, type FolderNode, type Person, type Project, type Root } from "../lib/api";
   import { lib, topFolders } from "../lib/store.svelte";
   import { album } from "../lib/album.svelte";
+  import { archive } from "../lib/archive.svelte";
   import { slideshow } from "../lib/slideshow.svelte";
   import { t, tc } from "../lib/i18n";
   import { withKey } from "../lib/keymap.svelte";
@@ -47,6 +48,12 @@
     const { path, name } = node;
     menu = null;
     lib.cull = { scope: { type: "folder", path, recursive: true }, title: name };
+  }
+  /** Archiv-Dialog für einen Ordner (Werte vor dem Schließen des Menüs lesen) */
+  function archiveFolder(node: FolderNode) {
+    const { path, name } = node;
+    menu = null;
+    archive.open(path, name);
   }
   function cullProject(p: Project) {
     const { id, name } = p;
@@ -519,6 +526,15 @@
       <button role="menuitem" title={CULL_HINT} onclick={() => cullFolder(m.node)}>
         <Icon name="reject" size={14} /> {t("Aussortieren …")}
       </button>
+      {#if archive.running}
+        <button role="menuitem" onclick={() => { menu = null; archive.cancel(); }}>
+          <Icon name="archive" size={14} /> {t("Archivieren abbrechen")}
+        </button>
+      {:else}
+        <button role="menuitem" title={t("Fotos stark komprimiert ersetzen, um Platz zu sparen")} onclick={() => archiveFolder(m.node)}>
+          <Icon name="archive" size={14} /> {t("Archivieren …")}
+        </button>
+      {/if}
       <button role="menuitemcheckbox" aria-checked={menuSubfolders} onclick={toggleSubfolders}>
         <span class="check-mark">{menuSubfolders ? "✓" : ""}</span> {t("Unterordner einbeziehen")}
       </button>

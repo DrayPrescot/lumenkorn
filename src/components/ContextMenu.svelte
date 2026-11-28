@@ -4,6 +4,7 @@
   import { dev } from "../lib/develop.svelte";
   import { lib } from "../lib/store.svelte";
   import { originals } from "../lib/originals.svelte";
+  import { superres } from "../lib/superres.svelte";
   import { t } from "../lib/i18n";
   import { keymap } from "../lib/keymap.svelte";
   import type { Preset, TransferGroups } from "../lib/api";
@@ -155,6 +156,13 @@
       </span>
     </button>
   {/if}
+  <hr />
+  <button role="menuitem" disabled={!targetImages.length || superres.running} onclick={() => run(() => superres.open(targetImages.filter((i) => !i.missing).map((i) => i.id)))}>
+    <span>
+      {targetImages.length > 1 ? t("Super-Auflösung … ({n} Fotos)", { n: targetImages.length }) : t("Super-Auflösung …")}
+      <small>{t("doppelte Kantenlänge als neue DNG")}</small>
+    </span>
+  </button>
   <hr />
   <div class="label">{many ? t("Zusammenfügen ({n} Fotos)", { n: lib.selection.size }) : t("Zusammenfügen")}</div>
   <button role="menuitem" disabled={!many || busy} onclick={() => run(() => lib.openMerge("hdr"))}>

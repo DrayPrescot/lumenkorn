@@ -15,6 +15,7 @@
 //! <daten>/ki/masken/sam2-decoder.onnx        Gewichte in den *.onnx_data daneben)
 //! <daten>/ki/masken/sky.onnx                (skyseg/U²-Net, „Himmel“)
 //! <daten>/ki/entrauschen/drunet.onnx        (DRUNet, aus drunet_color.pth erzeugt)
+//! <daten>/ki/vergroessern/upscale.onnx      (Super-Auflösung, aus den safetensors erzeugt)
 //! <daten>/ki/gesichter/yunet.onnx           (Gesichter finden)
 //! <daten>/ki/gesichter/sface.onnx           (Gesichter wiedererkennen)
 //! <daten>/ki/reparatur/lama.onnx            (LaMa, KI-Reparatur)
@@ -86,6 +87,8 @@ pub enum Component {
     Webgpu,
     /// Tierarten genauer bestimmen (BioCLIP 2, Bildteil)
     Animals,
+    /// Super-Auflösung (2xNomosUni Compact)
+    Upscale,
 }
 
 impl Component {
@@ -240,6 +243,27 @@ fn default_faces() -> Vec<FileSpec> {
 /// Fertiges Modell im Entrausch-Ordner; entsteht lokal aus den Original-Gewichten.
 pub const DENOISE_MODEL: &str = "drunet.onnx";
 
+/// Super-Auflösung: 2xNomosUni_compact_multijpg_ldl von Philip Hofmann (CC BY 4.0),
+/// Architektur SRVGGNetCompact aus Real-ESRGAN (BSD-3)
+const NOMOS_COMPACT: &str = "https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl/resolve/65a50da3ae0ca7dc89cbea49d913b510405483ee/2xNomosUni_compact_multijpg_ldl.safetensors";
+/// Original-Gewichte (werden nach dem Umwandeln gelöscht)
+const UPSCALE_WEIGHTS: &str = "2xNomosUni_compact_multijpg_ldl.safetensors";
+/// Fertiges Modell im Ordner für die Super-Auflösung; entsteht lokal
+pub const UPSCALE_MODEL: &str = "upscale.onnx";
+
+pub fn upscale_dir(data_dir: &Path) -> PathBuf {
+    ai_dir(data_dir).join("vergroessern")
+}
+
+fn default_upscale() -> Vec<FileSpec> {
+    vec![FileSpec::pinned(
+        UPSCALE_WEIGHTS,
+        NOMOS_COMPACT.into(),
+        2_406_816,
+        "dec25af2672783ce2214c38d6a70caf8c3d8a640d6f4d87b543b264cafd74110",
+    )]
+}
+
 pub fn denoise_dir(data_dir: &Path) -> PathBuf {
     ai_dir(data_dir).join("entrauschen")
 }
@@ -310,6 +334,8 @@ pub struct Manifest {
     pub repair: Vec<FileSpec>,
     #[serde(default = "default_animals")]
     pub animals: Vec<FileSpec>,
+    #[serde(default = "default_upscale")]
+    pub upscale: Vec<FileSpec>,
 }
 
 fn default_masks() -> Vec<FileSpec> {
@@ -399,6 +425,7 @@ fn component_files(m: &Manifest, c: Component) -> &[FileSpec] {
         Component::Faces => &m.faces,
         Component::Repair => &m.repair,
         Component::Animals => &m.animals,
+        Component::Upscale => &m.upscale,
         Component::Webgpu => &[],
     }
 }
@@ -411,6 +438,7 @@ fn component_dir(data_dir: &Path, c: Component) -> PathBuf {
         Component::Faces => faces_dir(data_dir),
         Component::Repair => repair_dir(data_dir),
         Component::Animals => animals_dir(data_dir),
+        Component::Upscale => upscale_dir(data_dir),
         Component::Webgpu => accel::runtime_dir(&ai_dir(data_dir), Backend::Webgpu),
     }
 }
@@ -509,6 +537,7 @@ pub fn default_manifest() -> Manifest {
         faces: default_faces(),
         repair: default_repair(),
         animals: default_animals(),
+        upscale: default_upscale(),
     }
 }
 
@@ -570,7 +599,7 @@ fn check_url(url: &str, needs_https: bool) -> std::result::Result<(), String> {
 /// dürfen den Modellordner nicht verlassen, Adressen müssen http(s) sein.
 fn validate_manifest(m: &Manifest) -> std::result::Result<(), String> {
     let lists = [
-        &m.model, &m.masks, &m.denoise, &m.faces, &m.repair, &m.animals,
+        &m.model, &m.masks, &m.denoise, &m.faces, &m.repair, &m.animals, &m.upscale,
     ];
     for f in lists.into_iter().flatten() {
         if !is_plain_name(&f.name) {
@@ -629,6 +658,9 @@ pub struct Status {
     /// Tierarten genauer (BioCLIP 2) installiert
     pub animals_ready: bool,
     pub animals_download_size: u64,
+    /// Super-Auflösung installiert (das lokal erzeugte Modell)
+    pub upscale_ready: bool,
+    pub upscale_download_size: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -722,6 +754,14 @@ pub fn status(data_dir: &Path) -> Status {
         } else {
             manifest.denoise.iter().filter_map(|f| f.size).sum()
         };
+    // Wie beim Entrauschen: fertig erst mit dem erzeugten ONNX-Modell
+    let upscale_ready = upscale_dir(data_dir).join(UPSCALE_MODEL).is_file();
+    let upscale_download_size = runtime_size
+        + if upscale_ready {
+            0
+        } else {
+            manifest.upscale.iter().filter_map(|f| f.size).sum()
+        };
     let ai = ai_dir(data_dir);
     let mut gpu_runtimes: Vec<GpuRuntimeStatus> = manifest
         .gpu_runtimes
@@ -737,6 +777,8 @@ pub fn status(data_dir: &Path) -> Status {
     let order = accel::gpu_backends();
     gpu_runtimes.sort_by_key(|g| order.iter().position(|b| *b == g.backend));
     Status {
+        upscale_ready,
+        upscale_download_size,
         animals_ready,
         animals_download_size,
         repair_ready,
@@ -802,10 +844,12 @@ pub fn download_missing(
     std::fs::create_dir_all(&dir)?;
 
     let need_runtime = crate::runtime::find_library(&ai).is_none();
-    let denoise_done = component == Component::Denoise && dir.join(DENOISE_MODEL).is_file();
+    // Schon umgewandelt: die Original-Gewichte nicht erneut laden
+    let converted = (component == Component::Denoise && dir.join(DENOISE_MODEL).is_file())
+        || (component == Component::Upscale && dir.join(UPSCALE_MODEL).is_file());
     let files: Vec<&FileSpec> = component_files(&manifest, component)
         .iter()
-        .filter(|_| !denoise_done)
+        .filter(|_| !converted)
         .filter(|f| !dir.join(&f.name).is_file())
         .collect();
     let count = files.len() + usize::from(need_runtime && manifest.runtime.is_some());
@@ -875,6 +919,30 @@ pub fn download_missing(
         };
         lumenkorn_develop::fsutil::write_atomic(&dir.join(DENOISE_MODEL), &onnx)?;
         let _ = std::fs::remove_file(pth);
+    }
+
+    // Super-Auflösung: ebenso aus den Original-Gewichten
+    if component == Component::Upscale && !dir.join(UPSCALE_MODEL).is_file() {
+        let src = component_files(&manifest, component)
+            .first()
+            .map(|f| dir.join(&f.name))
+            .unwrap_or_else(|| dir.join(UPSCALE_WEIGHTS));
+        let onnx = match crate::upscale::build_compact_onnx(&std::fs::read(&src)?) {
+            Ok((o, 2)) => o,
+            Ok((_, s)) => {
+                let _ = std::fs::remove_file(&src);
+                return Err(Error::ModelFormat(tr!(
+                    "Das Modell vergrößert {s}×, erwartet ist 2×",
+                    "The model enlarges {s}×, 2× is expected"
+                )));
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&src);
+                return Err(e);
+            }
+        };
+        lumenkorn_develop::fsutil::write_atomic(&dir.join(UPSCALE_MODEL), &onnx)?;
+        let _ = std::fs::remove_file(src);
     }
     Ok(())
 }

@@ -1,6 +1,7 @@
 //! KI im Hintergrund: Einstellungen, Modelle laden und entladen, Absturzschutz,
 //! Status. Die Teile: `analysis` (Schlagworte, Tierarten), `search` (Suchindex),
-//! `downloads`, `masks` (KI-Masken), `denoise` (Rauschreduzierung).
+//! `downloads`, `masks` (KI-Masken), `denoise` (Rauschreduzierung), `superres`
+//! (Super-Auflösung).
 
 use crate::guard::{self, Guard, Stage};
 use crate::memory::Slot;
@@ -31,12 +32,14 @@ mod denoise;
 mod downloads;
 mod masks;
 mod search;
+mod superres;
 
 pub use analysis::*;
 pub use denoise::*;
 pub use downloads::*;
 pub use masks::*;
 pub use search::*;
+pub use superres::*;
 
 /// Kennung, unter der Embeddings im Katalog stehen. Ein anderes Modell bekommt
 /// eine andere Kennung, damit nie Vektoren verschiedener Modelle gemischt werden.
@@ -101,6 +104,7 @@ pub struct AiState {
     /// Haare, Augen, Lippen … nacheinander brauchen sie nicht jedes Mal neu.
     detect_cache: Mutex<Option<(SamKey, parts::DetectCache)>>,
     denoiser: Mutex<Option<Arc<lumenkorn_ai::denoise::Denoiser>>>,
+    upscaler: Mutex<Option<Arc<lumenkorn_ai::upscale::Upscaler>>>,
     /// Ordner für Absturz-Markierungen (der KI-Ordner)
     pub(crate) guard_dir: PathBuf,
     /// Meldung, wenn Lumenkorn beim letzten Start abgestürzt ist
@@ -336,6 +340,7 @@ impl AiState {
             sam_embedding: Mutex::new(None),
             detect_cache: Mutex::new(None),
             denoiser: Mutex::new(None),
+            upscaler: Mutex::new(None),
         }
     }
 }
@@ -482,6 +487,9 @@ pub(crate) fn release_models(
         if !state.tasks.denoise.is_running() && drop_if_unused(&ai.denoiser) {
             out.push("DRUNet");
         }
+        if !state.tasks.superres.is_running() && drop_if_unused(&ai.upscaler) {
+            out.push("Nomos Compact");
+        }
     }
     if background && drop_if_unused(&ai.bioclip) {
         out.push("BioCLIP 2");
@@ -512,6 +520,7 @@ fn unload_models(state: &AppState) {
     *state.ai.sam_embedding.locked() = None;
     *state.ai.detect_cache.locked() = None;
     *state.ai.denoiser.locked() = None;
+    *state.ai.upscaler.locked() = None;
 }
 
 /// Lädt Laufzeit und Modell beim ersten Bedarf.

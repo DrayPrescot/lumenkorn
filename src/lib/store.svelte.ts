@@ -2,6 +2,8 @@
 
 import { isCanceled, lang, num, t, tc } from "./i18n";
 import { hasOriginal, originals } from "./originals.svelte";
+import { archive } from "./archive.svelte";
+import { superres } from "./superres.svelte";
 import { removeFromView } from "./removal";
 import { api, listen, type AiSettings, type AiStatus, type Person, type PersonGroup, type PeopleStatus, type AiDownloadEvent, type AiComponent, type MemorySaver, type DeleteReport, type UpdateInfo, type RenameOptions, type FolderNode, type ImageSummary, type Project, type Root, type Scope, type SortOrder, type ScanProgress, type MergeKind, type MergeProgress, type ImportProgress, type ImportDone, type ImageQuery, type LocationItem, type MetaPatch, type MetaReport } from "./api";
 
@@ -170,6 +172,8 @@ class Library {
     });
     listen("catalog-updated", () => this.refreshSoon());
     listen("bake-progress", (p) => originals.onProgress(p));
+    listen("archive-progress", (p) => archive.onProgress(p));
+    listen("superres-progress", (p) => superres.onProgress(p));
     // Einzelne Schlüssel ändern statt das ganze Objekt zu kopieren (O(1) statt O(n))
     listen("thumbs-ready", ({ ids }) => {
       Library.#bump(this.#thumbV, ids);

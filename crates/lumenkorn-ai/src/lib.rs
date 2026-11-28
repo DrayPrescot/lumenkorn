@@ -8,6 +8,7 @@
 //! - [`denoise`]: Rauschreduzierung mit DRUNet.
 //! - [`faces`]: Personenerkennung (YuNet + SFace).
 //! - [`inpaint`]: KI-Reparatur (LaMa).
+//! - [`upscale`]: Super-Auflösung (2xNomosUni Compact).
 //! - [`accel`]: GPU-Beschleunigung über WebGPU.
 //! - [`models`]: Herunterladen von ONNX Runtime und Modelldateien.
 //!
@@ -30,6 +31,7 @@ pub mod segment;
 pub mod tagger;
 pub mod tokenizer;
 pub mod torch_legacy;
+pub mod upscale;
 pub mod vocab;
 
 pub use clip::{Clip, EMBED_DIM};

@@ -17,6 +17,8 @@
   const scope = $derived({ type: "folder" as const, path: node.path, recursive: true });
   const active = $derived(lib.isScope(scope));
   const picked = $derived(lib.folderSel.has(node.path));
+  /** Archivierte Fotos: alle (Kennzeichen kräftig) oder ein Teil */
+  const archived = $derived(node.archived > 0 ? (node.archived >= node.total ? "all" : "some") : null);
 
   /** Sichtbare Ordner in Anzeigereihenfolge (für Umschalt-Klick) */
   const visibleOrder = () =>
@@ -57,6 +59,15 @@
     {/if}
     <button class="label" title={`${node.path}\n${t("Strg-/Umschalt-Klick wählt mehrere Ordner")}`} {onclick}>
       <span class="name">{node.name}</span>
+      {#if archived}
+        <span
+          class="archived"
+          class:some={archived === "some"}
+          title={archived === "all" ? t("Archiviert") : t("{n} von {total} Fotos archiviert", { n: node.archived, total: node.total })}
+        >
+          <Icon name="archive" size={12} />
+        </span>
+      {/if}
       <span class="count">{node.total}</span>
     </button>
     <button class="more" aria-label={t("Zu Projekt hinzufügen")} title={t("Zu Projekt hinzufügen")} onclick={(e) => oncontext(node, e)}>
@@ -124,6 +135,14 @@
   .count {
     color: var(--faint);
     font-size: var(--step--1);
+  }
+  .archived {
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+  }
+  .archived.some {
+    opacity: 0.5;
   }
   .more {
     display: none;

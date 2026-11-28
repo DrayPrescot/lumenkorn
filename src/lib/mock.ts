@@ -16,6 +16,8 @@ type Img = ImageDetail & {
   snapshots: Edit[];
   /** Bearbeitung ins Original übernommen (Original gesichert) */
   hasOriginal?: boolean;
+  /** Archiviert: Größe der Datei davor */
+  archivedFrom?: number;
   /** Metadaten bearbeiten: Dateiwerte der überschriebenen Felder */
   fileMeta?: Record<string, unknown>;
 };
@@ -304,8 +306,10 @@ function query(q: ImageQuery): ImageSummary[] {
 
 function tree(root: Root): FolderNode {
   const counts = new Map<string, number>([[root.path, 0]]);
+  const archived = new Map<string, number>();
   for (const i of images.filter((i) => i.rootId === root.id)) {
     counts.set(i.dir, (counts.get(i.dir) ?? 0) + 1);
+    if (i.archivedFrom) archived.set(i.dir, (archived.get(i.dir) ?? 0) + 1);
     let p = i.dir;
     while (p.lastIndexOf(sep) > root.path.length - 1) {
       p = p.slice(0, p.lastIndexOf(sep));
@@ -318,7 +322,14 @@ function tree(root: Root): FolderNode {
       .sort()
       .map((k) => build(k, k.slice(path.length + 1)));
     const count = counts.get(path) ?? 0;
-    return { path, name, count, total: count + children.reduce((s, c) => s + c.total, 0), children };
+    return {
+      path,
+      name,
+      count,
+      total: count + children.reduce((s, c) => s + c.total, 0),
+      archived: (archived.get(path) ?? 0) + children.reduce((s, c) => s + c.archived, 0),
+      children,
+    };
   };
   return build(root.path, root.name);
 }
@@ -339,6 +350,9 @@ function mockEmit(event: string, payload: unknown) {
   for (const cb of mockListeners.get(event) ?? []) cb(payload);
 }
 let mockNc: { server: string; loginName: string; baseFolder: string } | null = null;
+let mockArchiveCancel = false;
+let mockUpscaleReady = false;
+let mockSuperresCancel = false;
 const mockShares = new Map<number, string>();
 let mockExportSubfolder = "Export";
 let mockIncludeSubfolders = true;
@@ -481,7 +495,7 @@ export const mock = {
         return out(img.snapshots);
       }
       case "ai_status":
-        return out({ runtimePath: null, runtimeDownloadable: true, modelReady: false, missing: ["vision.onnx", "text.onnx", "vocab.json", "merges.txt"], downloadSize: 161_000_000, modelDir: "(Mock)", masksReady: true, skyReady: true, partsReady: true, samReady: true, masksDownloadSize: 0, repairReady: false, repairDownloadSize: 92_600_000, animalsReady: false, animalsDownloadSize: 617_541_715, denoiseReady: false, denoiseDownloadSize: 131_000_000, gpuRuntimes: [{ backend: "webgpu", label: "WebGPU (Vulkan)", version: "1.27.0", installed: false, downloadSize: 25_163_729 }], accel: { active: { library: null, gpuEnabled: false, gpuError: null, placements: [] }, devices: [{ vendor: "AMD", name: "Radeon RX 7900 XTX / XT / GRE", memory: 25_753_026_560, discrete: true }], restartRequired: false, develop: { enabled: true, available: true, info: { name: "AMD Radeon RX 7900 XTX (RADV NAVI31)", backend: "Vulkan", kind: "discrete", driver: "radv Mesa" }, error: null } }, crashNotice: null, animalsProgress: null, downloading: false, loaded: false, error: null, analyzed: 0, total: images.length, settings: { enabled: mockAiEnabled, autoTag: true, accel: "auto", developGpu: true, faces: true, learnStyle: mockLearnStyle, gpuPromptDeclined: mockGpuDeclined } });
+        return out({ runtimePath: null, runtimeDownloadable: true, modelReady: false, missing: ["vision.onnx", "text.onnx", "vocab.json", "merges.txt"], downloadSize: 161_000_000, modelDir: "(Mock)", masksReady: true, skyReady: true, partsReady: true, samReady: true, masksDownloadSize: 0, repairReady: false, repairDownloadSize: 92_600_000, animalsReady: false, animalsDownloadSize: 617_541_715, denoiseReady: false, denoiseDownloadSize: 131_000_000, upscaleReady: mockUpscaleReady, upscaleDownloadSize: 2_406_816, gpuRuntimes: [{ backend: "webgpu", label: "WebGPU (Vulkan)", version: "1.27.0", installed: false, downloadSize: 25_163_729 }], accel: { active: { library: null, gpuEnabled: false, gpuError: null, placements: [] }, devices: [{ vendor: "AMD", name: "Radeon RX 7900 XTX / XT / GRE", memory: 25_753_026_560, discrete: true }], restartRequired: false, develop: { enabled: true, available: true, info: { name: "AMD Radeon RX 7900 XTX (RADV NAVI31)", backend: "Vulkan", kind: "discrete", driver: "radv Mesa" }, error: null } }, crashNotice: null, animalsProgress: null, downloading: false, loaded: false, error: null, analyzed: 0, total: images.length, settings: { enabled: mockAiEnabled, autoTag: true, accel: "auto", developGpu: true, faces: true, learnStyle: mockLearnStyle, gpuPromptDeclined: mockGpuDeclined } });
       case "style_status":
         // Beispielhafter Lernstand für die Vorschau
         return out({
@@ -831,6 +845,16 @@ export const mock = {
       case "ai_cancel_download":
         return out(null);
       case "ai_download":
+        // Nur das kleine Upscale-Modell lässt sich in der Vorschau „laden“
+        if (a.component === "upscale") {
+          const ev = (finished: boolean) => ({ progress: null, component: "upscale", queued: [], finished, error: null });
+          setTimeout(() => mockEmit("ai-download", ev(false)), 50);
+          setTimeout(() => {
+            mockUpscaleReady = true;
+            mockEmit("ai-download", ev(true));
+          }, 900);
+          return out(null);
+        }
         throw t("Downloads sind nur in der App verfügbar.");
       case "semantic_search":
         return out(query({ scope: a.scope, search: a.query, minRating: a.minRating, exts: a.exts, edited: a.edited }));
@@ -966,6 +990,88 @@ export const mock = {
         }
         return out({ renamed });
       }
+      case "archive_summary": {
+        const sel = images.filter((i) => i.dir === a.path || i.dir.startsWith(a.path + sep));
+        const left = sel.filter((i) => !i.archivedFrom);
+        const done = sel.filter((i) => i.archivedFrom);
+        return out({
+          photos: sel.length,
+          raw: left.filter((i) => i.ext !== "jpg").length,
+          jpeg: left.filter((i) => i.ext === "jpg").length,
+          other: 0,
+          bytes: left.reduce((n, i) => n + i.size, 0),
+          archived: done.length,
+          archivedBefore: done.reduce((n, i) => n + (i.archivedFrom ?? 0), 0),
+          archivedAfter: done.reduce((n, i) => n + i.size, 0),
+          trashSupported: true,
+        });
+      }
+      case "archive_folder": {
+        const left = images.filter((i) => (i.dir === a.path || i.dir.startsWith(a.path + sep)) && !i.archivedFrom);
+        const p = { done: 0, total: left.length, current: null as string | null, failed: [] as string[], archived: 0, kept: 0, before: 0, after: 0, finished: false, cancelled: false };
+        mockArchiveCancel = false;
+        const step = () => {
+          const i = left[p.done];
+          if (!i || mockArchiveCancel) {
+            p.cancelled = mockArchiveCancel;
+            mockEmit("catalog-updated", null);
+            mockEmit("archive-progress", { ...p, done: p.total, current: null, finished: true });
+            return;
+          }
+          mockEmit("archive-progress", { ...p, current: i.fileName });
+          const after = Math.round(i.size * (i.ext === "jpg" ? 0.45 : 0.25));
+          i.archivedFrom = i.size;
+          p.before += i.size;
+          p.after += after;
+          i.size = after;
+          if (i.ext !== "jpg") {
+            i.fileName = i.fileName.replace(/\.[^.]+$/, ".dng");
+            i.path = `${i.dir}${sep}${i.fileName}`;
+            i.ext = "dng";
+          }
+          p.archived++;
+          p.done++;
+          setTimeout(step, 150);
+        };
+        setTimeout(step, 100);
+        return out(null);
+      }
+      case "superres_start": {
+        const sel = images.filter((i) => a.ids.includes(i.id));
+        const p = { done: 0, total: sel.length, current: null as string | null, tilesDone: 0, tilesTotal: 24, created: [] as number[], failed: [] as string[], finished: false, cancelled: false };
+        mockSuperresCancel = false;
+        const step = () => {
+          const i = sel[p.done];
+          if (!i || mockSuperresCancel) {
+            p.cancelled = mockSuperresCancel;
+            mockEmit("catalog-updated", null);
+            mockEmit("superres-progress", { ...p, done: p.total, current: null, finished: true });
+            return;
+          }
+          p.current = i.fileName;
+          if (p.tilesDone < p.tilesTotal) {
+            p.tilesDone += 6;
+            mockEmit("superres-progress", { ...p });
+            setTimeout(step, 120);
+            return;
+          }
+          const id = Math.max(...images.map((x) => x.id)) + 1;
+          const fileName = i.fileName.replace(/\.[^.]+$/, "-SR.dng");
+          images.push({ ...structuredClone(i), id, fileName, path: `${i.dir}${sep}${fileName}`, ext: "dng", width: i.width ? i.width * 2 : i.width, height: i.height ? i.height * 2 : i.height, size: i.size * 4 });
+          p.created.push(id);
+          p.done++;
+          p.tilesDone = 0;
+          setTimeout(step, 120);
+        };
+        setTimeout(step, 100);
+        return out(null);
+      }
+      case "superres_cancel":
+        mockSuperresCancel = true;
+        return out(null);
+      case "archive_cancel":
+        mockArchiveCancel = true;
+        return out(null);
       case "bake_summary": {
         const sel = images.filter((i) => a.ids.includes(i.id));
         return out({

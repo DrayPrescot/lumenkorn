@@ -24,6 +24,8 @@ export interface FolderNode {
   name: string;
   count: number;
   total: number;
+  /** Davon archiviert, samt Unterordnern */
+  archived: number;
   children: FolderNode[];
 }
 
@@ -904,6 +906,56 @@ export interface BakeProgress {
   finished: boolean;
 }
 
+/** Fortschritt der Super-Auflösung */
+export interface SuperresProgress {
+  done: number;
+  total: number;
+  current: string | null;
+  /** Kacheln des laufenden Fotos */
+  tilesDone: number;
+  tilesTotal: number;
+  /** Neue Fotos im Katalog */
+  created: number[];
+  failed: string[];
+  finished: boolean;
+  cancelled: boolean;
+}
+
+/** Wie stark beim Archivieren komprimiert wird */
+export type ArchiveQuality = "high" | "balanced" | "small";
+
+/** Vor dem Archivieren: was im Ordner (samt Unterordnern) liegt */
+export interface ArchiveSummary {
+  photos: number;
+  /** Noch zu archivieren, je Art (RAW enthält lineare EXR) */
+  raw: number;
+  jpeg: number;
+  other: number;
+  /** Größe der noch zu archivierenden Dateien */
+  bytes: number;
+  /** Schon archiviert, Größe davor und jetzt */
+  archived: number;
+  archivedBefore: number;
+  archivedAfter: number;
+  trashSupported: boolean;
+}
+
+export interface ArchiveProgress {
+  done: number;
+  total: number;
+  current: string | null;
+  failed: string[];
+  /** Ersetzte Fotos */
+  archived: number;
+  /** Lohnte nicht, Original bleibt */
+  kept: number;
+  /** Größe der ersetzten Fotos vorher und nachher */
+  before: number;
+  after: number;
+  finished: boolean;
+  cancelled: boolean;
+}
+
 export interface OriginalsReport {
   done: number[];
   failed: string[];
@@ -1030,6 +1082,9 @@ export interface AiStatus {
   masksDownloadSize: number;
   denoiseReady: boolean;
   denoiseDownloadSize: number;
+  /** Super-Auflösung installiert (lokal erzeugtes Modell) */
+  upscaleReady: boolean;
+  upscaleDownloadSize: number;
   gpuRuntimes: GpuRuntime[];
   accel: AccelStatus;
   /** Lumenkorn ist beim letzten Start abgestürzt – was wurde abgeschaltet */
@@ -1047,7 +1102,7 @@ export interface AiStatus {
 /** Art eines gespeicherten Dokuments (siehe `lib/docs.ts`) */
 export type DocKind = "album" | "slideshow";
 
-export type AiComponent = "clip" | "masks" | "denoise" | "faces" | "repair" | "animals" | Backend;
+export type AiComponent = "clip" | "masks" | "denoise" | "faces" | "repair" | "animals" | "upscale" | Backend;
 
 export interface AiDownloadEvent {
   progress: { item: string; index: number; count: number; done: number; total: number | null } | null;
@@ -1126,6 +1181,14 @@ export const api = {
   /** Wie viele gesicherte Originale würden gelöscht (gleiche Felder wie bei abgelehnten) */
   originalsSummary: (ids: number[]) => call<RejectedSummary>("originals_summary", { ids }),
   deleteOriginals: (ids: number[], toTrash: boolean) => call<DeleteOriginalsReport>("delete_originals", { ids, toTrash }),
+  archiveSummary: (path: string) => call<ArchiveSummary>("archive_summary", { path }),
+  /** Läuft im Hintergrund, Fortschritt per `archive-progress` */
+  archiveFolder: (path: string, quality: ArchiveQuality, toTrash: boolean) =>
+    call<void>("archive_folder", { path, quality, toTrash }),
+  archiveCancel: () => call<void>("archive_cancel"),
+  /** Läuft im Hintergrund, Fortschritt per `superres-progress` */
+  superresStart: (ids: number[]) => call<void>("superres_start", { ids }),
+  superresCancel: () => call<void>("superres_cancel"),
   renamePreview: (ids: number[], options: RenameOptions) => call<RenameItem[]>("rename_preview", { ids, options }),
   renameApply: (ids: number[], options: RenameOptions) => call<RenameReport>("rename_apply", { ids, options }),
   addTag: (imageId: number, name: string) => call<ImageTag[]>("add_tag", { imageId, name }),
@@ -1415,6 +1478,8 @@ export interface Events {
   "job-error": { message: string };
   "export-progress": ExportProgress;
   "bake-progress": BakeProgress;
+  "archive-progress": ArchiveProgress;
+  "superres-progress": SuperresProgress;
   "ai-progress": { done: number; total: number; ids: number[] };
   "faces-progress": { done: number; total: number; faces: number; ids: number[] };
   /** Tiererkennung mit BioCLIP: durchgesehene Fotos */

@@ -207,6 +207,14 @@ the catalog before you let Lumenkorn loose on your whole collection.
   mammals, reptiles) and any object you click on. Shapes can be added to or subtracted from each
   other ("sky minus church tower").
 - AI noise reduction and AI repair (remove dust, power lines, people, signs).
+- **Super resolution** (photo context menu → “Super resolution…”), like “Enhance → Super
+  Resolution” in Lightroom: doubles width and height with an AI model and saves the result as a
+  new lossless DNG (`Name-SR.dng`, 16-bit floating point) next to the original, which stays
+  unchanged. The new photo takes over the edit, AI masks, rating, keywords, metadata and place.
+  Noise reduction, repairs and lens correction are built into the new file; everything after them
+  (white balance, exposure, masks, crop …) stays adjustable, because the model works on the linear
+  image before those steps. Photos up to 50 MP; a 24 MP raw becomes about 350 MB and takes about a
+  minute on the processor, much less with a graphics card.
 - History with undo/redo, snapshots, copy and paste of settings to many photos, and a
   "reset to original" button that asks before discarding everything.
 - **Presets:** right-click a photo → “New preset from this photo …” saves its edit under a name,
@@ -232,6 +240,15 @@ the catalog before you let Lumenkorn loose on your whole collection.
   the context menu undoes both. Raw files and DNG are left out. The toolbar shows how many photos
   in the current view have a saved original, and like rejected photos these saved originals can be
   moved to the trash or deleted for good.
+- Archive a folder (folder context menu): replaces the photos of a folder and its subfolders with
+  strongly compressed versions. Raw files and linear EXR become lossy DNG (8 bits per color,
+  roughly 15–40 % of the raw), JPEGs are recompressed with their metadata unchanged, PNG, TIFF and
+  WebP become JPEG. Ratings, keywords, people, places and edits stay with the photo, and edits
+  look the same as before and can still be changed, because the DNG holds the image as Lumenkorn
+  develops it from the raw together with the lens profile, camera white balance and highlight
+  protection. Very dark areas take less brightening afterwards. Each new file is checked before it
+  replaces the original, and files that would not get at least 15 % smaller stay as they are.
+  Originals go to the trash or are deleted for good; three compression levels to choose from.
 
 ### Auto in your style
 Auto learns from your edits how you differ from its suggestions and adapts step by step,
@@ -567,6 +584,7 @@ the same time.
 | Sky mask | skyseg (U²-Net) | Predicts the sky. Uncertain edges, such as tree tops, are then decided by comparing each pixel with the colors of nearby sure sky and sure foreground. Without the model a color-based rule set is used. |
 | Person and animal masks | OWLv2, MediaPipe Selfie Multiclass and Face Mesh, Segment Anything 2.1 | OWLv2 finds people, faces and animals from text queries. Whole people and animals are cut out by Segment Anything from the found box; hair, skin and clothes come from Selfie Multiclass on a crop around each person or face; eyes, iris, brows and lips are outlined from the 478 Face Mesh points. |
 | Noise reduction | DRUNet | Lumenkorn downloads the original PyTorch weights and converts them to ONNX on your machine. The noise level is estimated per brightness and on two scales; color noise gets an extra pass at half resolution. |
+| Super resolution | 2xNomosUni Compact (SRVGGNetCompact) | Lumenkorn downloads the original weights (safetensors, 2.4 MB) and builds the ONNX model on your machine. Tested against SwinIR (three variants), Swin2SR, Real-ESRGAN and SPAN on photos from seven cameras: best perceived quality (LPIPS) at about 1.5 s per 24 MP on a graphics card. It runs in 256-pixel tiles with a mirrored border wider than the network's reach, so there are no seams. Before the model, the linear image is darkened by two stops and sRGB-encoded with a soft shoulder; afterwards the result is shrunk again and the difference to the original is added back, so colors and brightness match the original exactly. |
 | Object removal | LaMa | Each area is cut out with some surroundings, filled and blended back at full resolution. |
 | Faces | YuNet, SFace | YuNet finds faces (also small ones in group photos, by searching in tiles), SFace turns each aligned face into a vector. Similar vectors form a group. |
 
@@ -608,7 +626,7 @@ RANSAC.
 - Before a catalog upgrade, a copy is saved as `katalog.db.v<old version>.bak` in the data folder (the
   last two are kept). To go back: close Lumenkorn, remove `katalog.db` and rename the copy to it.
 - Lumenkorn writes to your photo folders only when you ask it to: deleting rejected photos,
-  saving merge results, exporting, or applying edits to the original.
+  saving merge results, exporting, applying edits to the original, or archiving a folder.
 - Network access: downloading the AI runtime and models when you click the button for it
   (files with a published checksum are verified with SHA-256), and the map view. Map tiles come
   from `tile.openstreetmap.org` and place search and place names from
@@ -792,6 +810,7 @@ of Windows, and the GPU build of ONNX Runtime needs the Microsoft Visual C++ Red
 | BioCLIP 2 | [Imageomics Institute](https://huggingface.co/imageomics/bioclip-2) (Gu et al., NeurIPS 2025); ONNX conversion for Lumenkorn | [Hugging Face](https://huggingface.co/DrayPrescot/bioclip2-onnx) | MIT |
 | DRUNet | Kai Zhang et al., [KAIR](https://github.com/cszn/KAIR) | KAIR releases | MIT |
 | LaMa | [Samsung AI](https://github.com/advimman/lama) | [OpenCV Model Zoo](https://github.com/opencv/opencv_zoo) | Apache-2.0 |
+| 2xNomosUni Compact | Philip Hofmann ([Phhofm/models](https://github.com/Phhofm/models)); network SRVGGNetCompact from [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (Xintao Wang et al., BSD-3-Clause) | [Hugging Face](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) | CC-BY-4.0 |
 | YuNet | Shiqi Yu et al. | OpenCV Model Zoo | MIT |
 | SFace | Yaoyao Zhong et al. | OpenCV Model Zoo | Apache-2.0 |
 

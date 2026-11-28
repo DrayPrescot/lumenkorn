@@ -1,6 +1,6 @@
 //! Minimaler ONNX-Schreiber: erzeugt ein ModelProto als Protobuf-Bytes, ohne
 //! Protobuf-Bibliothek. Reicht für reine Faltungsnetze (Conv, ConvTranspose,
-//! Relu, Add, Concat).
+//! Relu, PRelu, Add, Concat, DepthToSpace).
 //!
 //! Feldnummern laut onnx.proto (proto2, wiederholte Felder ungepackt).
 
@@ -42,6 +42,7 @@ impl Buf {
 pub enum Attr {
     Int(i64),
     Ints(Vec<i64>),
+    Str(&'static str),
 }
 
 pub struct Node {
@@ -115,6 +116,10 @@ pub fn encode(g: &Graph) -> Vec<u8> {
                         attr.int(8, *x);
                     }
                     attr.int(20, 7);
+                }
+                Attr::Str(v) => {
+                    attr.str(4, v);
+                    attr.int(20, 3);
                 }
             }
             node.msg(5, attr);

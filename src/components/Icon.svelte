@@ -12,6 +12,7 @@
     stack: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
     photos: "M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5",
     trash: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
+    archive: "M3 5h18v4H3zM5 9v10h14V9M10 13h4",
     flag: "M6 21V4M6 4h11l-2 4 2 4H6",
     reject: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM5.6 5.6l12.8 12.8",
     menu: "M4 7h16M4 12h16M4 17h16",

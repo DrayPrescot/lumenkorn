@@ -218,6 +218,44 @@ impl Catalog {
         Ok(d)
     }
 
+    /// Was der Nutzer am Foto `from` festgelegt hat, auf `to` übertragen – für
+    /// eine neue Fassung desselben Fotos (Super-Auflösung): Bewertung,
+    /// Markierung, Farbe, Ort, eigene Schlagworte und bearbeitete Metadaten.
+    /// KI-Schlagworte und Gesichter ermittelt die Analyse für das neue Foto selbst.
+    pub fn copy_user_data(&mut self, from: i64, to: i64) -> Result<()> {
+        let cols: Vec<String> = self
+            .conn
+            .prepare("SELECT name FROM pragma_table_info('image_meta') WHERE name != 'image_id'")?
+            .query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        let cols = cols.join(", ");
+        self.with_tx(|tx| {
+            tx.execute(
+                "UPDATE images SET (rating, flag, color_label, gps_lat, gps_lon, gps_source, place, geo_state) =
+                   (SELECT rating, flag, color_label, gps_lat, gps_lon, gps_source, place, geo_state
+                      FROM images WHERE id = ?2)
+                 WHERE id = ?1",
+                params![to, from],
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO image_tags (image_id, tag_id, source, confidence)
+                 SELECT ?1, tag_id, source, confidence FROM image_tags
+                 WHERE image_id = ?2 AND source = 'manual'",
+                params![to, from],
+            )?;
+            tx.execute("DELETE FROM image_meta WHERE image_id = ?1", [to])?;
+            tx.execute(
+                &format!(
+                    "INSERT INTO image_meta (image_id, {cols})
+                     SELECT ?1, {cols} FROM image_meta WHERE image_id = ?2"
+                ),
+                params![to, from],
+            )?;
+            crate::imagemeta::reapply(tx, to)?;
+            Ok(())
+        })
+    }
+
     pub fn set_rating(&self, ids: &[i64], rating: i64) -> Result<()> {
         if !(0..=5).contains(&rating) {
             return Err(Error::Invalid(

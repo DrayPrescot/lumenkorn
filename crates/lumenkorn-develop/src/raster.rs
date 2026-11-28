@@ -95,6 +95,24 @@ pub fn dimensions(path: &Path) -> ImageResult<(u32, u32)> {
     reader.into_dimensions()
 }
 
+/// Größtes Farbprofil, das übernommen wird (echte sind wenige KB bis 1 MB)
+const MAX_ICC: usize = 4 << 20;
+
+/// Eingebettetes Farbprofil, falls vorhanden (Lumenkorn selbst wertet es nicht
+/// aus; beim Umwandeln ins Archiv-JPEG geht es mit, für andere Programme).
+pub fn icc_profile(path: &Path) -> Option<Vec<u8>> {
+    let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let icc = if reader.format() == Some(ImageFormat::Png) {
+        PngDecoder::with_limits(reader.into_inner(), png_limits())
+            .ok()?
+            .icc_profile()
+            .ok()?
+    } else {
+        reader.into_decoder().ok()?.icc_profile().ok()?
+    };
+    icc.filter(|p| !p.is_empty() && p.len() <= MAX_ICC)
+}
+
 fn decode_checked(decoder: impl ImageDecoder) -> ImageResult<DynamicImage> {
     let bytes = decoder.total_bytes();
     let (w, h) = decoder.dimensions();

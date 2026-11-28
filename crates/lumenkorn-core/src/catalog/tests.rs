@@ -491,6 +491,7 @@ mod migration_tests {
     /// Stand vor v28: kein Pfad-Index ohne Groß-/Kleinschreibung
     const UNDO_V28: &str = "DROP INDEX images_path_nocase;";
     const UNDO_V29: &str = "DROP TABLE originals;";
+    const UNDO_V32: &str = "DROP TABLE archived;";
 
     const UNDO_V24: &str = "DROP TRIGGER search_meta_ins; DROP TRIGGER search_meta_upd;
         DROP TRIGGER search_meta_del; DROP VIEW search_source; DROP TABLE image_meta;
@@ -576,7 +577,7 @@ mod migration_tests {
             cat.conn
                 .execute_batch(&format!(
                     // Stand vor v9 (und damit auch vor v10, v11) nachstellen
-                    "UPDATE images SET thumb_state = 1; {UNDO_V29} {UNDO_V28} {UNDO_V27} {UNDO_V26} {UNDO_V24} {UNDO_V22} {UNDO_V21} {UNDO_V11}
+                    "UPDATE images SET thumb_state = 1; {UNDO_V32} {UNDO_V29} {UNDO_V28} {UNDO_V27} {UNDO_V26} {UNDO_V24} {UNDO_V22} {UNDO_V21} {UNDO_V11}
                      DROP TRIGGER face_id_floor_del; DROP TABLE face_id_floor;
                      PRAGMA user_version = 8;"
                 ))
@@ -923,7 +924,7 @@ mod migration_tests {
             // Zustand vor v10 nachstellen: höchste ID bereits im Bestand
             cat.conn
                 .execute_batch(&format!(
-                    "{UNDO_V29} {UNDO_V28} {UNDO_V27} {UNDO_V26} {UNDO_V24} {UNDO_V22} {UNDO_V21} {UNDO_V11} DROP TRIGGER face_id_floor_del; DROP TABLE face_id_floor;
+                    "{UNDO_V32} {UNDO_V29} {UNDO_V28} {UNDO_V27} {UNDO_V26} {UNDO_V24} {UNDO_V22} {UNDO_V21} {UNDO_V11} DROP TRIGGER face_id_floor_del; DROP TABLE face_id_floor;
                      PRAGMA user_version = 9;"
                 ))
                 .unwrap();
@@ -1285,5 +1286,70 @@ mod original_tests {
         );
         assert!(c[0].missing && !c[1].edited && c[2].edited);
         assert!(c.iter().all(|c| !c.saved));
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+
+    /// Eine neue Fassung (Super-Auflösung) übernimmt, was der Nutzer festgelegt
+    /// hat – aber keine KI-Schlagworte
+    #[test]
+    fn copies_rating_tags_meta_and_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut cat, _, ids) =
+            tests_support::catalog_with_images(tmp.path(), &["a/IMG_1.CR3", "a/IMG_1-SR.dng"]);
+        let (from, to) = (ids[0], ids[1]);
+        cat.set_rating(&[from], 4).unwrap();
+        cat.add_tag(from, "Urlaub", TagSource::Manual, None)
+            .unwrap();
+        cat.add_tag(from, "Strand", TagSource::Ai, Some(0.9))
+            .unwrap();
+        cat.conn
+            .execute(
+                "UPDATE images SET color_label = 'red', gps_lat = 48.1, gps_lon = 11.5,
+                        gps_source = 'manual', place = 'München' WHERE id = ?1",
+                [from],
+            )
+            .unwrap();
+        cat.conn
+            .execute(
+                "INSERT INTO image_meta (image_id, title, creator) VALUES (?1, 'Brandung', 'Anna')",
+                [from],
+            )
+            .unwrap();
+        cat.copy_user_data(from, to).unwrap();
+        let (rating, label, lat, place): (i64, Option<String>, Option<f64>, Option<String>) = cat
+            .conn
+            .query_row(
+                "SELECT rating, color_label, gps_lat, place FROM images WHERE id = ?1",
+                [to],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (rating, label.as_deref(), lat, place.as_deref()),
+            (4, Some("red"), Some(48.1), Some("München"))
+        );
+        let tags: Vec<String> = cat
+            .image_tags(to)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(tags, ["Urlaub"]);
+        let title: Option<String> = cat
+            .conn
+            .query_row(
+                "SELECT title FROM image_meta WHERE image_id = ?1",
+                [to],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(title.as_deref(), Some("Brandung"));
+        // Zweimal ist dasselbe
+        cat.copy_user_data(from, to).unwrap();
+        assert_eq!(cat.image_tags(to).unwrap().len(), 1);
     }
 }

@@ -397,6 +397,16 @@ Außerdem:
   bleiben außen vor. Die Werkzeugleiste zeigt, wie viele Fotos der Ansicht ein gesichertes
   Original haben; wie abgelehnte Fotos lassen sich diese Originale in den Papierkorb verschieben
   oder endgültig löschen.
+- **Ordner archivieren** (Kontextmenü eines Ordners): ersetzt die Fotos eines Ordners samt
+  Unterordnern durch stark komprimierte Fassungen. RAW-Dateien und lineare EXR werden zu
+  verlustbehaftetem DNG (8 Bit je Farbe, etwa 15 bis 40 % des RAWs), JPEGs werden neu komprimiert,
+  ihre Metadaten bleiben unverändert, PNG, TIFF und WebP werden zu JPEG. Bewertung, Schlagworte,
+  Personen, Orte und Bearbeitung bleiben am Foto, und die Bearbeitung sieht aus wie vorher und
+  lässt sich weiter ändern: Das DNG enthält das Bild so, wie Lumenkorn es aus dem RAW entwickelt,
+  dazu Objektivprofil, Kamera-Weißabgleich und Lichterschutz. Sehr dunkle Bereiche vertragen
+  danach weniger Aufhellen. Jede neue Datei wird geprüft, bevor sie das Original ersetzt; was nicht
+  mindestens 15 % kleiner wird, bleibt, wie es ist. Die Originale kommen in den Papierkorb oder
+  werden endgültig gelöscht; drei Stufen der Kompression stehen zur Wahl.
 
 ## Masken (lokale Anpassungen)
 
@@ -445,6 +455,7 @@ einem Absturz. „Nein, nicht mehr fragen“ merkt es sich.
 | Masken: Motiv, Objekt, Himmel, Person, Tier | IS-Net, Segment Anything, skyseg, OWLv2, MediaPipe | ca. 1,1 GB |
 | Rauschreduzierung | DRUNet | ca. 130 MB |
 | Reparatur | LaMa | ca. 93 MB |
+| Super-Auflösung | 2xNomosUni Compact | ca. 2,4 MB |
 | Tierarten genauer (optional) | BioCLIP 2 mit Tierarten-Liste | ca. 620 MB |
 | Personen | YuNet, SFace | ca. 39 MB |
 | Grafikkarte für die KI | ONNX Runtime WebGPU | ca. 25 MB |
@@ -490,6 +501,28 @@ nicht gebraucht.
 - Gerechnet wird einmal in voller Auflösung im Hintergrund. Das Ergebnis liegt im Datenordner und
   wird von Vorschau, Thumbnails und Export genutzt. **Mischung** blendet ohne Neuberechnung zum
   Original.
+
+### Super-Auflösung
+
+Im Kontextmenü eines Fotos unter **Super-Auflösung …**, wie „Verbessern → Super-Auflösung“ in
+Lightroom. Das Foto wird auf doppelte Breite und Höhe vergrößert und als neue, verlustfreie
+DNG-Datei `Name-SR.dng` (16-Bit-Gleitkomma) neben das Original gelegt, das unverändert bleibt.
+
+- Das neue Foto übernimmt Bearbeitung, KI-Masken, Bewertung, Schlagworte, Metadaten und Ort.
+  Rauschreduzierung, Reparaturen und Objektivkorrektur sind in die neue Datei eingerechnet, alles
+  danach (Weißabgleich, Belichtung, Masken, Zuschnitt …) bleibt einstellbar: Das Modell rechnet auf
+  dem linearen Bild vor diesen Schritten.
+- Modell: 2xNomosUni Compact von Philip Hofmann (CC BY 4.0). Lumenkorn lädt die Original-Gewichte
+  (2,4 MB) und baut daraus auf dem eigenen Rechner ein ONNX-Modell. Verglichen mit SwinIR (drei Varianten),
+  Swin2SR, Real-ESRGAN und SPAN an Fotos von sieben Kameras lieferte es den besten Eindruck fürs Auge
+  (LPIPS) und braucht auf der Grafikkarte etwa 1,5 s je 24-MP-Foto. Modelle, die Details erfinden
+  (GAN), schnitten bei sauberen Fotos schlechter ab als einfaches Vergrößern.
+- Gerechnet wird in Kacheln von 256 Pixeln mit gespiegeltem Rand, der breiter ist als die Reichweite
+  des Netzes: keine Nähte. Vorher wird das lineare Bild um zwei Blenden abgedunkelt und mit weicher
+  Schulter sRGB-kodiert, danach wird das Ergebnis wieder verkleinert und die Abweichung zum Original
+  zurückgerechnet. Farbe und Helligkeit stimmen so genau mit dem Original überein.
+- Fotos bis 50 MP. Ein 24-MP-RAW wird rund 350 MB groß und braucht auf dem Prozessor etwa eine
+  Minute, mit Grafikkarte deutlich weniger.
 
 ### Reparatur
 
@@ -832,7 +865,7 @@ zerlegt jedes Bild in eine Laplace-Pyramide und behält je Stufe das schärfste 
   `katalog.db.v<alter Stand>.bak` im Datenordner an und behält die letzten zwei. Zurück geht es so:
   Lumenkorn schließen, `katalog.db` entfernen und die Kopie so umbenennen.
 - **Fotoordner** werden nur beschrieben, wenn du es auslöst: abgelehnte Fotos löschen,
-  Zusammenfügen, Export, Bearbeitung ins Original übernehmen.
+  Zusammenfügen, Export, Bearbeitung ins Original übernehmen, Ordner archivieren.
 - **Nextcloud:** Verbindungen erst, wenn du unter Einstellungen → Nextcloud verbindest, und nur
   zu dem Server, den du einträgst. Hochgeladen wird, wenn du es für ein Projekt startest; das
   App-Passwort liegt im Anmeldespeicher des Systems (Windows-Anmeldeinformationsverwaltung; unter
@@ -942,6 +975,7 @@ Nominatim. Der Hinweis „© OpenStreetMap contributors“ steht auf der Karte.
 | BioCLIP 2 | [Imageomics Institute](https://huggingface.co/imageomics/bioclip-2) (Gu u. a., NeurIPS 2025), ONNX-Umwandlung für Lumenkorn | [Hugging Face](https://huggingface.co/DrayPrescot/bioclip2-onnx) | MIT |
 | DRUNet | Kai Zhang u. a., [KAIR](https://github.com/cszn/KAIR) | Releases von KAIR | MIT |
 | LaMa | [Samsung AI](https://github.com/advimman/lama) | [OpenCV Model Zoo](https://github.com/opencv/opencv_zoo) | Apache-2.0 |
+| 2xNomosUni Compact | Philip Hofmann ([Phhofm/models](https://github.com/Phhofm/models)), Netz SRVGGNetCompact aus [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (Xintao Wang u. a., BSD-3-Clause) | [Hugging Face](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) | CC-BY-4.0 |
 | YuNet | Shiqi Yu u. a. | OpenCV Model Zoo | MIT |
 | SFace | Yaoyao Zhong u. a. | OpenCV Model Zoo | Apache-2.0 |
 

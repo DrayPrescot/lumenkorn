@@ -104,6 +104,11 @@ impl Catalog {
             )?;
             let snapshot_id = (n == 1).then(|| tx.last_insert_rowid());
             Self::write_develop(tx, id, &DevelopParams::default(), t)?;
+            // Die neue Fassung ist nicht mehr die archivierte
+            tx.execute(
+                "DELETE FROM archived WHERE image_id = ?1 AND pending = 0",
+                [id],
+            )?;
             if let Some(b) = backup {
                 tx.execute(
                     "INSERT INTO originals (image_id, path, snapshot_id, created_at)
@@ -230,6 +235,8 @@ impl Catalog {
                 )?;
             }
             tx.execute("DELETE FROM originals WHERE image_id = ?1", [id])?;
+            // Das Original ist nicht archiviert
+            tx.execute("DELETE FROM archived WHERE image_id = ?1 AND pending = 0", [id])?;
             Ok(())
         })
     }

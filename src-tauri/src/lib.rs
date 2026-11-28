@@ -2,6 +2,7 @@
 
 mod ai;
 mod album;
+mod archive;
 mod commands;
 mod cull;
 mod cull_assist;
@@ -269,8 +270,13 @@ pub fn run() {
             ai::mask_sky,
             ai::mask_subject,
             ai::semantic_search,
+            ai::superres_cancel,
+            ai::superres_start,
             album::export::album_export,
             album::export::album_export_cancel,
+            archive::archive_cancel,
+            archive::archive_folder,
+            archive::archive_summary,
             album::select::album_places,
             album::select::album_suggest,
             album::select::album_suggest_cancel,

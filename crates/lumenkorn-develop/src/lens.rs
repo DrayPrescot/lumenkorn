@@ -39,7 +39,7 @@ use rayon::prelude::*;
 use std::path::Path;
 
 /// Woher die Korrekturdaten stammen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LensSource {
     Sony,
@@ -53,8 +53,11 @@ pub type DngWarp = (Vec<[f64; 4]>, (f64, f64));
 /// `FixVignetteRadial`: k0…k4 und die optische Mitte (normiert).
 pub type DngVignette = ([f64; 5], (f64, f64));
 
-/// Korrekturdaten eines Fotos.
-#[derive(Debug, Clone, PartialEq)]
+/// Korrekturdaten eines Fotos. Serialisierbar für archivierte RAWs
+/// ([`crate::archive`]): Dort steht das Profil in der Datei, weil die Daten der
+/// Kamera mit dem RAW wegfallen.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LensProfile {
     /// Optische Mitte, normiert auf das aufrecht gedrehte Bild
     center: (f32, f32),
@@ -408,6 +411,41 @@ impl LensProfile {
         Self::from_dng(warp.as_ref(), vignette, orientation)
     }
 
+    /// Profil eines unrotierten Bildes (`orientation` 1) für das mit
+    /// `orientation` aufgerichtete: Nur die Mitte hängt von der Lage ab, die
+    /// Abstände sind normiert.
+    pub(crate) fn oriented(mut self, orientation: u16) -> Self {
+        self.center = orient_point(orientation, self.center);
+        self
+    }
+
+    /// Ist ein aus einer Datei gelesenes Profil brauchbar? Begrenzte Längen,
+    /// gleich lange Stützstellen und Werte, alles endlich, Stützstellen
+    /// aufsteigend, Mitte in der Nähe des Bildes.
+    pub(crate) fn plausible(&self) -> bool {
+        const MAX_KNOTS: usize = 1024;
+        let finite = |v: &[f32]| v.iter().all(|x| x.is_finite());
+        let ascending = |v: &[f32]| v.windows(2).all(|w| w[0] <= w[1]);
+        let (cx, cy) = self.center;
+        (2..=MAX_KNOTS).contains(&self.knots.len())
+            && self
+                .factor
+                .iter()
+                .all(|f| f.len() == self.knots.len() && finite(f))
+            && (2..=MAX_KNOTS).contains(&self.vig_knots.len())
+            && self.vig_gain.len() == self.vig_knots.len()
+            && finite(&self.knots)
+            && finite(&self.vig_knots)
+            && finite(&self.vig_gain)
+            && ascending(&self.knots)
+            && ascending(&self.vig_knots)
+            && cx.is_finite()
+            && cy.is_finite()
+            && (-1.0..=2.0).contains(&cx)
+            && (-1.0..=2.0).contains(&cy)
+            && self.lens_name.as_ref().is_none_or(|n| n.len() <= 256)
+    }
+
     /// Kurzbeschreibung für die Oberfläche
     pub fn summary(&self) -> LensSummary {
         LensSummary {
@@ -664,13 +702,13 @@ fn parse_opcodes(b: &[u8], warp: &mut Option<DngWarp>, vignette: &mut Option<Dng
 }
 
 /// Minimaler TIFF-Leser: IFD0, Folge-IFDs und SubIFDs, einzelne Tags.
-struct Tiff<'a> {
+pub(crate) struct Tiff<'a> {
     b: &'a [u8],
     le: bool,
 }
 
 impl<'a> Tiff<'a> {
-    fn new(b: &'a [u8]) -> Option<Self> {
+    pub(crate) fn new(b: &'a [u8]) -> Option<Self> {
         let le = match b.get(0..4)? {
             // Panasonic RW2 trägt 0x55 statt 42
             [b'I', b'I', 42 | 0x55, 0] => true,
@@ -696,7 +734,7 @@ impl<'a> Tiff<'a> {
         })
     }
     /// Alle IFD-Offsets: Kette ab IFD0 und deren SubIFDs (eine Ebene tief).
-    fn ifds(&self) -> Vec<usize> {
+    pub(crate) fn ifds(&self) -> Vec<usize> {
         let mut out = Vec::new();
         let mut next = self.u32(4).map(|v| v as usize);
         while let Some(o) = next.filter(|o| *o >= 8 && !out.contains(o) && out.len() < 16) {
@@ -763,7 +801,36 @@ impl<'a> Tiff<'a> {
             .map(|i| self.u16(at + i * 2))
             .collect()
     }
-    fn bytes(&self, ifd: usize, tag: u16) -> Option<&'a [u8]> {
+    /// Ganzzahlen (SHORT oder LONG) eines Tags, höchstens `max` Stück – mehr
+    /// gilt als kaputt.
+    pub(crate) fn uints(&self, ifd: usize, tag: u16, max: usize) -> Option<Vec<u32>> {
+        let (typ, count, at) = self.entry(ifd, tag)?;
+        if count as usize > max {
+            return None;
+        }
+        (0..count as usize)
+            .map(|i| match typ {
+                3 => self.u16(at + i * 2).map(u32::from),
+                4 => self.u32(at + i * 4),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Erster Ganzzahlwert eines Tags
+    pub(crate) fn uint(&self, ifd: usize, tag: u16) -> Option<u32> {
+        let (typ, count, at) = self.entry(ifd, tag)?;
+        if count == 0 {
+            return None;
+        }
+        match typ {
+            3 => self.u16(at).map(u32::from),
+            4 => self.u32(at),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn bytes(&self, ifd: usize, tag: u16) -> Option<&'a [u8]> {
         let (typ, count, at) = self.entry(ifd, tag)?;
         if typ != 7 && typ != 1 {
             return None;

@@ -55,6 +55,7 @@
     if (!s.modelReady || !s.runtimePath) m.push("clip");
     if (!(s.masksReady && s.skyReady && s.partsReady && s.samReady)) m.push("masks");
     if (!s.denoiseReady) m.push("denoise");
+    if (!s.upscaleReady) m.push("upscale");
     if (ps && !ps.ready) m.push("faces");
     if (!s.repairReady) m.push("repair");
     if (!s.animalsReady) m.push("animals");
@@ -331,6 +332,22 @@
             <strong>{mb(s.denoiseDownloadSize)}</strong>{t(", MIT-Lizenz) von GitHub und bereitet das Modell lokal vor.")}
           </p>
           <button class="btn primary" disabled={lib.aiPending("denoise")} onclick={() => download("denoise")}>{dlLabel("denoise", t("Rauschreduzierung herunterladen"))}</button>
+        </div>
+      {/if}
+    {/if}
+
+    {#if s}
+      <div class="sep"></div>
+      <h4>{t("Super-Auflösung")}</h4>
+      {#if s.upscaleReady}
+        <p class="muted">{t("Installiert: im Kontextmenü eines Fotos unter „Super-Auflösung …“.")}</p>
+      {:else}
+        <div class="box">
+          <p>
+            {t("Vergrößert Fotos auf doppelte Breite und Höhe, als neue DNG-Datei neben dem Original. Lumenkorn lädt die Gewichte von 2xNomosUni Compact (Philip Hofmann, CC BY 4.0, etwa")}
+            <strong>{mb(s.upscaleDownloadSize)}</strong>{t(") von Hugging Face und bereitet das Modell lokal vor.")}
+          </p>
+          <button class="btn primary" disabled={lib.aiPending("upscale")} onclick={() => download("upscale")}>{dlLabel("upscale", t("Super-Auflösung herunterladen"))}</button>
         </div>
       {/if}
     {/if}

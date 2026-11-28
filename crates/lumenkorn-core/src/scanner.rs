@@ -404,7 +404,7 @@ fn ensure_online(root: &Path) -> Result<()> {
 /// gilt der Ordner als nicht bereit statt als leer.
 const EMPTY_ROOT_GUARD: usize = 20;
 
-fn mtime_secs(m: &std::fs::Metadata) -> i64 {
+pub(crate) fn mtime_secs(m: &std::fs::Metadata) -> i64 {
     m.modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -421,11 +421,12 @@ pub fn scan_root(
     root_id: i64,
     progress: &(dyn Fn(ScanProgress) + Sync),
 ) -> Result<ScanReport> {
-    let (root, known) = {
-        let cat = catalog.locked();
-        (cat.root(root_id)?, cat.known_images(root_id)?)
-    };
+    let root = catalog.locked().root(root_id)?;
     ensure_online(Path::new(&root.path))?;
+    // Abgebrochenes Archivieren zuerst abschließen oder zurücknehmen (die
+    // Zwischendateien räumt `walk` sonst weg)
+    crate::archive::recover(catalog, root_id, false);
+    let known = catalog.locked().known_images(root_id)?;
     let mut w = Walked::default();
     walk(Path::new(&root.path), &mut w, &|n| {
         progress(ScanProgress {
@@ -484,6 +485,7 @@ pub fn scan_paths(
     let root = catalog.locked().root(root_id)?;
     let root_path = Path::new(&root.path);
     ensure_online(root_path)?;
+    crate::archive::recover(catalog, root_id, false);
     // Nur Pfade in diesem Quellordner, keine versteckten oder übersprungenen
     let mut changed: Vec<PathBuf> = changed
         .iter()
@@ -770,6 +772,24 @@ fn reconcile(
             done,
             total,
         })
+    };
+
+    // Dateien, die das Archivieren gerade tauscht, kommen nicht vor: weder als
+    // neu (das Original kurz vor dem Entfernen) noch als fehlend oder geändert
+    let busy = catalog.locked().archive_busy_paths(root_id)?;
+    let (found, known): (Vec<FoundFile>, Vec<KnownImage>) = if busy.is_empty() {
+        (found, known)
+    } else {
+        (
+            found
+                .into_iter()
+                .filter(|f| !busy.contains(f.path.to_string_lossy().as_ref()))
+                .collect(),
+            known
+                .into_iter()
+                .filter(|k| !busy.contains(&k.path))
+                .collect(),
+        )
     };
 
     // 1. Mit dem Katalog abgleichen
