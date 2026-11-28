@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.15] – 2026-11-28
+
 ### Changed
 - Super resolution enlarges only the crop of a cropped photo (with a small margin): the new DNG is
   twice the size of the crop, smaller and quicker to make, and photos over 50 MP can be enlarged
