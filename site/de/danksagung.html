@@ -73,6 +73,7 @@
         <tr><td><a href="https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker">MediaPipe Face Mesh V2</a></td><td>Google; ONNX: <a href="https://huggingface.co/fernandotonon/QtMeshEditor-facemesh-onnx">QtMeshEditor</a></td><td>Masken für Augen, Lippen und Brauen, geschlossene Augen beim Aussortieren</td><td>Apache-2.0</td></tr>
         <tr><td><a href="https://github.com/cszn/KAIR">DRUNet</a></td><td>Kai Zhang et al. (KAIR)</td><td>Rauschreduzierung</td><td>MIT</td></tr>
         <tr><td><a href="https://github.com/advimman/lama">LaMa</a></td><td>Samsung AI; via <a href="https://github.com/opencv/opencv_zoo">OpenCV Model Zoo</a></td><td>Objekte entfernen</td><td>Apache-2.0</td></tr>
+        <tr><td><a href="https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl">2xNomosUni Compact</a></td><td>Philip Hofmann (<a href="https://github.com/Phhofm/models">Phhofm/models</a>); Netz SRVGGNetCompact aus <a href="https://github.com/xinntao/Real-ESRGAN">Real-ESRGAN</a> (Xintao Wang et al., BSD-3-Clause); auf deinem Rechner nach ONNX umgewandelt</td><td>Super-Auflösung</td><td><a href="https://creativecommons.org/licenses/by/4.0/deed.de">CC BY 4.0</a></td></tr>
         <tr><td><a href="https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet">YuNet</a></td><td>Shiqi Yu et al.; OpenCV Model Zoo</td><td>Gesichter finden</td><td>MIT</td></tr>
         <tr><td><a href="https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface">SFace</a></td><td>Yaoyao Zhong et al.; OpenCV Model Zoo</td><td>Personen wiedererkennen</td><td>Apache-2.0</td></tr>
       </tbody>
@@ -134,6 +135,7 @@
       <li>Dark Channel Prior (Kaiming He u. a.) als Grundlage von „Dunst entfernen“.</li>
       <li>Objektivmodelle von Lensfun/Hugin, die DNG-Opcodes WarpRectilinear und FixVignetteRadial, die Bedeutung der Sony-Korrekturdaten, wie sie <a href="https://github.com/darktable-org/darktable">darktable</a> und <a href="https://github.com/Beep6581/RawTherapee">RawTherapee</a> herausgearbeitet haben, und die Panasonic-Verzeichnungsdaten nach Raphaël Rigo (<a href="https://github.com/trou/panasonic-rw2">trou/panasonic-rw2</a>).</li>
       <li>Harris-Ecken, BRIEF-Deskriptoren, RANSAC und Hartley-Normierung zum Ausrichten; Laplace-Pyramiden (Burt und Adelson) für Focus Stacking.</li>
+      <li>Rückprojektion (Michal Irani und Shmuel Peleg), damit die Super-Auflösung Farben und Helligkeit des Originals behält.</li>
     </ul>
 
     <h2 id="entwicklung">Entwicklung und Tests</h2>

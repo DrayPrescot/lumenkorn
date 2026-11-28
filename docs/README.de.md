@@ -512,7 +512,8 @@ DNG-Datei `Name-SR.dng` (16-Bit-Gleitkomma) neben das Original gelegt, das unver
   Rauschreduzierung, Reparaturen und Objektivkorrektur sind in die neue Datei eingerechnet, alles
   danach (Weißabgleich, Belichtung, Masken, Zuschnitt …) bleibt einstellbar: Das Modell rechnet auf
   dem linearen Bild vor diesen Schritten.
-- Modell: 2xNomosUni Compact von Philip Hofmann (CC BY 4.0). Lumenkorn lädt die Original-Gewichte
+- Modell: [2xNomosUni Compact](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) von Philip Hofmann
+  ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.de)). Lumenkorn lädt die Original-Gewichte
   (2,4 MB) und baut daraus auf dem eigenen Rechner ein ONNX-Modell. Verglichen mit SwinIR (drei Varianten),
   Swin2SR, Real-ESRGAN und SPAN an Fotos von sieben Kameras lieferte es den besten Eindruck fürs Auge
   (LPIPS) und braucht auf der Grafikkarte etwa 1,5 s je 24-MP-Foto. Modelle, die Details erfinden
@@ -975,7 +976,7 @@ Nominatim. Der Hinweis „© OpenStreetMap contributors“ steht auf der Karte.
 | BioCLIP 2 | [Imageomics Institute](https://huggingface.co/imageomics/bioclip-2) (Gu u. a., NeurIPS 2025), ONNX-Umwandlung für Lumenkorn | [Hugging Face](https://huggingface.co/DrayPrescot/bioclip2-onnx) | MIT |
 | DRUNet | Kai Zhang u. a., [KAIR](https://github.com/cszn/KAIR) | Releases von KAIR | MIT |
 | LaMa | [Samsung AI](https://github.com/advimman/lama) | [OpenCV Model Zoo](https://github.com/opencv/opencv_zoo) | Apache-2.0 |
-| 2xNomosUni Compact | Philip Hofmann ([Phhofm/models](https://github.com/Phhofm/models)), Netz SRVGGNetCompact aus [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (Xintao Wang u. a., BSD-3-Clause) | [Hugging Face](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) | CC-BY-4.0 |
+| 2xNomosUni Compact | Philip Hofmann ([Phhofm/models](https://github.com/Phhofm/models)), Netz SRVGGNetCompact aus [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (Xintao Wang u. a., BSD-3-Clause); auf deinem Rechner nach ONNX umgewandelt | [Hugging Face](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) | [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/deed.de) |
 | YuNet | Shiqi Yu u. a. | OpenCV Model Zoo | MIT |
 | SFace | Yaoyao Zhong u. a. | OpenCV Model Zoo | Apache-2.0 |
 
@@ -987,7 +988,9 @@ Redistributable; fehlt es, weist Lumenkorn darauf hin. Beides liefert Lumenkorn 
 die Lichter-Rekonstruktion „inpaint opposed“ (garagecoder und Iain vom G'MIC-Team sowie Hanno Schwalm), Farbkalibrierung mit CAT16 und der Sigmoid-Tonwertzuordner,
 Markesteijn-Demosaicing für X-Trans (Frank Markesteijn, über rawler), Oklab/Oklch (Björn Ottosson), Dark Channel
 Prior (Kaiming He u. a.) als Grundlage für „Dunst entfernen“, Harris-Ecken, BRIEF, RANSAC und
-Hartley-Normierung zum Ausrichten, Laplace-Pyramiden (Burt und Adelson) für Focus Stacking.
+Hartley-Normierung zum Ausrichten, Laplace-Pyramiden (Burt und Adelson) für Focus Stacking,
+Rückprojektion (Michal Irani und Shmuel Peleg), damit die Super-Auflösung Farben und Helligkeit
+des Originals behält.
 
 **Zum Entwickeln und Testen:** [TypeScript](https://github.com/microsoft/TypeScript),
 [Vite](https://github.com/vitejs/vite), [svelte-check](https://github.com/sveltejs/language-tools),

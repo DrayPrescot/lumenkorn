@@ -208,7 +208,9 @@ the catalog before you let Lumenkorn loose on your whole collection.
   other ("sky minus church tower").
 - AI noise reduction and AI repair (remove dust, power lines, people, signs).
 - **Super resolution** (photo context menu → “Super resolution…”), like “Enhance → Super
-  Resolution” in Lightroom: doubles width and height with an AI model and saves the result as a
+  Resolution” in Lightroom: doubles width and height with the AI model
+  [2xNomosUni Compact](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) by Philip Hofmann
+  ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and saves the result as a
   new lossless DNG (`Name-SR.dng`, 16-bit floating point) next to the original, which stays
   unchanged. The new photo takes over the edit, AI masks, rating, keywords, metadata and place.
   Noise reduction, repairs and lens correction are built into the new file; everything after them
@@ -776,7 +778,7 @@ The same list is shown in the app: click ⓘ (**About Lumenkorn**) at the bottom
 | [tiny_http](https://github.com/tiny-http/tiny-http) | interface for AI agents (MCP) | MIT or Apache-2.0 |
 | [serde](https://github.com/serde-rs/serde), [serde_json](https://github.com/serde-rs/json) | settings, edits, IPC | MIT or Apache-2.0 |
 | [RustCrypto sha2](https://github.com/RustCrypto/hashes) | download checksums | MIT or Apache-2.0 |
-| [flate2](https://github.com/rust-lang/flate2-rs), [tar](https://github.com/composefs/tar-rs), [zip](https://github.com/zip-rs/zip2) | unpacking runtime downloads | MIT or Apache-2.0 / MIT |
+| [flate2](https://github.com/rust-lang/flate2-rs), [tar](https://github.com/composefs/tar-rs), [zip](https://github.com/zip-rs/zip2) | unpacking runtime downloads, compressing super resolution DNGs | MIT or Apache-2.0 / MIT |
 | [half](https://github.com/VoidStarKat/half-rs), [bytemuck](https://github.com/Lokathor/bytemuck), [pollster](https://github.com/zesterer/pollster) | 16-bit floats, GPU buffers | MIT or Apache-2.0 |
 | [regex](https://github.com/rust-lang/regex), [log](https://github.com/rust-lang/log), [env_logger](https://github.com/rust-cli/env_logger), [thiserror](https://github.com/dtolnay/thiserror), [libloading](https://github.com/nagisa/rust_libloading), [dirs](https://github.com/dirs-dev/dirs-rs), [base64](https://github.com/marshallpierce/rust-base64) | text processing, logging, errors, loading DLLs, folders, encoding | MIT or Apache-2.0 / ISC |
 | [Lensfun](https://github.com/lensfun/lensfun) database (bundled, converted to JSON by `tools/lensfun_db.py`) | lens profiles for lens correction | CC BY-SA 3.0 |
@@ -810,7 +812,7 @@ of Windows, and the GPU build of ONNX Runtime needs the Microsoft Visual C++ Red
 | BioCLIP 2 | [Imageomics Institute](https://huggingface.co/imageomics/bioclip-2) (Gu et al., NeurIPS 2025); ONNX conversion for Lumenkorn | [Hugging Face](https://huggingface.co/DrayPrescot/bioclip2-onnx) | MIT |
 | DRUNet | Kai Zhang et al., [KAIR](https://github.com/cszn/KAIR) | KAIR releases | MIT |
 | LaMa | [Samsung AI](https://github.com/advimman/lama) | [OpenCV Model Zoo](https://github.com/opencv/opencv_zoo) | Apache-2.0 |
-| 2xNomosUni Compact | Philip Hofmann ([Phhofm/models](https://github.com/Phhofm/models)); network SRVGGNetCompact from [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (Xintao Wang et al., BSD-3-Clause) | [Hugging Face](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) | CC-BY-4.0 |
+| 2xNomosUni Compact | Philip Hofmann ([Phhofm/models](https://github.com/Phhofm/models)); network SRVGGNetCompact from [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (Xintao Wang et al., BSD-3-Clause); converted to ONNX on your machine | [Hugging Face](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) | [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/) |
 | YuNet | Shiqi Yu et al. | OpenCV Model Zoo | MIT |
 | SFace | Yaoyao Zhong et al. | OpenCV Model Zoo | Apache-2.0 |
 
@@ -834,6 +836,8 @@ license only allows non-commercial use.
   corrections itself; no code from these projects is used for them.
 - Harris corners, BRIEF descriptors, RANSAC and Hartley normalization for alignment.
 - Laplacian pyramids (Burt and Adelson) for focus stacking.
+- Back-projection (Michal Irani and Shmuel Peleg), so that super resolution keeps the colors and
+  brightness of the original.
 
 ### Development and testing
 [TypeScript](https://github.com/microsoft/TypeScript), [Vite](https://github.com/vitejs/vite),

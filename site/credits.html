@@ -73,6 +73,7 @@
         <tr><td><a href="https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker">MediaPipe Face Mesh V2</a></td><td>Google; ONNX: <a href="https://huggingface.co/fernandotonon/QtMeshEditor-facemesh-onnx">QtMeshEditor</a></td><td>eye, lip and brow masks, closed eyes when culling</td><td>Apache-2.0</td></tr>
         <tr><td><a href="https://github.com/cszn/KAIR">DRUNet</a></td><td>Kai Zhang et al. (KAIR)</td><td>noise reduction</td><td>MIT</td></tr>
         <tr><td><a href="https://github.com/advimman/lama">LaMa</a></td><td>Samsung AI; via <a href="https://github.com/opencv/opencv_zoo">OpenCV Model Zoo</a></td><td>removing objects</td><td>Apache-2.0</td></tr>
+        <tr><td><a href="https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl">2xNomosUni Compact</a></td><td>Philip Hofmann (<a href="https://github.com/Phhofm/models">Phhofm/models</a>); network SRVGGNetCompact from <a href="https://github.com/xinntao/Real-ESRGAN">Real-ESRGAN</a> (Xintao Wang et al., BSD-3-Clause); converted to ONNX on your computer</td><td>super resolution</td><td><a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></td></tr>
         <tr><td><a href="https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet">YuNet</a></td><td>Shiqi Yu et al.; OpenCV Model Zoo</td><td>finding faces</td><td>MIT</td></tr>
         <tr><td><a href="https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface">SFace</a></td><td>Yaoyao Zhong et al.; OpenCV Model Zoo</td><td>recognising people</td><td>Apache-2.0</td></tr>
       </tbody>
@@ -134,6 +135,7 @@
       <li>Dark channel prior (Kaiming He et al.) as the basis of dehaze.</li>
       <li>Lens models of Lensfun/Hugin, the DNG opcodes WarpRectilinear and FixVignetteRadial, the meaning of Sony's correction data as worked out by <a href="https://github.com/darktable-org/darktable">darktable</a> and <a href="https://github.com/Beep6581/RawTherapee">RawTherapee</a>, and Panasonic's distortion data following Raphaël Rigo (<a href="https://github.com/trou/panasonic-rw2">trou/panasonic-rw2</a>).</li>
       <li>Harris corners, BRIEF descriptors, RANSAC and Hartley normalization for aligning photos; Laplacian pyramids (Burt and Adelson) for focus stacking.</li>
+      <li>Back-projection (Michal Irani and Shmuel Peleg), so that super resolution keeps the colors and brightness of the original.</li>
     </ul>
 
     <h2 id="dev">Development and testing</h2>
