@@ -3,13 +3,16 @@
 //! neue DNG-Datei `Name-SR.dng` mit doppelter Kantenlänge, die gleich im
 //! Katalog steht – mit der Bearbeitung des Originals (ohne das, was schon
 //! eingerechnet ist), seinen KI-Masken, Bewertung, Schlagworten, Metadaten und
-//! Ort. Das Original bleibt unverändert. Fortschritt per `superres-progress`.
+//! Ort. Das Original bleibt unverändert. Ist das Foto zugeschnitten, wird nur
+//! der Zuschnitt vergrößert (`superres::plan`); was dabei entsteht, zeigt
+//! `superres_plan` vorab im Dialog. Fortschritt per `superres-progress`.
 //! Nicht über MCP.
 
 use super::*;
 use lumenkorn_ai::upscale::Upscaler;
 use lumenkorn_core::formats::ImageKind;
-use lumenkorn_develop::superres::{self, SrInput};
+use lumenkorn_develop::MaskSource;
+use lumenkorn_develop::superres::{self, SrInput, Window};
 
 /// Höchstens so viele Fotos auf einmal
 const MAX_PHOTOS: usize = 500;
@@ -57,6 +60,71 @@ fn upscaler(state: &AppState) -> Result<Arc<Upscaler>, Error> {
             Upscaler::load(&path).map_err(err)
         },
     )
+}
+
+/// Was beim Vergrößern eines Fotos entsteht (für den Dialog)
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuperresPlan {
+    id: i64,
+    /// Größe nach Drehen und Zuschnitt vorher und im Ergebnis; `None` ohne
+    /// Bildmaße im Katalog
+    before: Option<(usize, usize)>,
+    after: Option<(usize, usize)>,
+    /// Pixel, die das Modell rechnet (Zuschnitt mit Rand bzw. ganzes Foto)
+    input_pixels: Option<usize>,
+    /// Nur der Zuschnitt wird vergrößert
+    cropped: bool,
+    /// Zugeschnitten, aber mit Perspektivkorrektur: das ganze Foto
+    perspective: bool,
+    too_large: bool,
+}
+
+/// Plant die Vergrößerung der Fotos `ids` anhand von Katalog und Bearbeitung
+#[tauri::command(async)]
+pub fn superres_plan(state: State<AppState>, ids: Vec<i64>) -> Result<Vec<SuperresPlan>, Error> {
+    if ids.len() > MAX_PHOTOS {
+        return Err(Error::Invalid(tr!(
+            "Bitte 1 bis {MAX_PHOTOS} Fotos auswählen.",
+            "Please select 1 to {MAX_PHOTOS} photos."
+        )));
+    }
+    let cat = state.catalog.locked();
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        let dims = cat
+            .image(id)
+            .ok()
+            .and_then(|d| Some((d.width?, d.height?)))
+            .filter(|&(w, h)| w > 0 && h > 0)
+            .map(|(w, h)| (w as usize, h as usize));
+        let params = cat.develop_params(id).unwrap_or_default();
+        out.push(match dims {
+            Some((w, h)) => {
+                let p = superres::plan(w, h, &params);
+                SuperresPlan {
+                    id,
+                    before: Some(p.before),
+                    after: Some(p.after),
+                    input_pixels: Some(p.input_pixels),
+                    cropped: p.window.is_some(),
+                    perspective: p.perspective,
+                    too_large: w * h > superres::MAX_SOURCE_PIXELS
+                        || p.input_pixels > superres::MAX_INPUT_PIXELS,
+                }
+            }
+            None => SuperresPlan {
+                id,
+                before: None,
+                after: None,
+                input_pixels: None,
+                cropped: false,
+                perspective: false,
+                too_large: false,
+            },
+        });
+    }
+    Ok(out)
 }
 
 /// Vergrößert die Fotos `ids` nacheinander im Hintergrund.
@@ -165,24 +233,33 @@ fn enhance_one(
     task: &crate::task::Task,
     tiles: &dyn Fn(usize, usize),
 ) -> Result<i64, Error> {
-    let (job, params, meta) = {
+    let (job, params, meta, dims) = {
         let cat = state.catalog.locked();
         let job = cat.thumb_job(id)?;
         let params = cat.develop_params(id)?;
+        let dims = cat.image(id).ok().and_then(|d| Some((d.width?, d.height?)));
         // Alle Metadaten des Fotos, auch der Ort (wie beim Übernehmen ins Original)
         let mut meta = cat
             .export_meta(id)
             .inspect_err(|e| log::warn!("Metadaten für {id}: {e}"))
             .unwrap_or_default();
         meta.gps = cat.location(id).ok().flatten().map(|l| (l.lat, l.lon));
-        (job, params, meta)
+        (job, params, meta, dims)
     };
     let photo = Path::new(&job.path);
-    // Vorab an der langen Kante laut Katalog: Selbst im Format 3:1 wäre das Foto
-    // zu groß (spart das Laden eines viel zu großen Fotos)
-    if let Some(edge) = job.long_edge
-        && (edge as usize).pow(2) / 3 > superres::MAX_INPUT_PIXELS
-    {
+    // Vorab laut Katalog (spart das Laden eines viel zu großen Fotos): mit
+    // Bildmaßen wie geplant, sonst an der langen Kante, als wäre es 3:1
+    let too_big = match dims {
+        Some((w, h)) if w > 0 && h > 0 => {
+            let (w, h) = (w as usize, h as usize);
+            w * h > superres::MAX_SOURCE_PIXELS
+                || superres::plan(w, h, &params).input_pixels > superres::MAX_INPUT_PIXELS
+        }
+        _ => job
+            .long_edge
+            .is_some_and(|e| (e as usize).pow(2) / 3 > superres::MAX_SOURCE_PIXELS),
+    };
+    if too_big {
         return Err(too_large());
     }
     let src = Source::load(
@@ -191,19 +268,28 @@ fn enhance_one(
         job.orientation.map(|o| o as u16),
         None,
     )?;
-    if src.image.width * src.image.height > superres::MAX_INPUT_PIXELS {
+    if src.image.width * src.image.height > superres::MAX_SOURCE_PIXELS {
         return Err(too_large());
     }
     let denoised = params.denoise.as_ref().and_then(|d| {
         let p = lumenkorn_develop::denoised::path(&state.denoised_dir, &d.id)?;
         lumenkorn_develop::denoised::read(&p, Some(src.image.long_edge())).ok()
     });
-    let input = SrInput::prepare(
+    let mut input = SrInput::prepare(
         src,
         &params,
         &crate::develop::render_opts(state, denoised.as_ref()),
     );
     drop(denoised);
+    // Nur den Zuschnitt (mit Rand) vergrößern
+    let full = (input.image.width, input.image.height);
+    let plan = superres::plan(full.0, full.1, &params);
+    if plan.input_pixels > superres::MAX_INPUT_PIXELS {
+        return Err(too_large());
+    }
+    if let Some(w) = plan.window {
+        input.crop_to(w);
+    }
 
     let target = free_target(state, photo)?;
     let staging = lumenkorn_core::scanner::bake_staging_path(&target);
@@ -265,8 +351,8 @@ fn enhance_one(
             target.display()
         ))
     })?;
-    let mut result = superres::params_for_result(&params);
-    copy_ai_masks(state, &mut result, new_id);
+    let mut result = plan.params;
+    copy_ai_masks(state, &mut result, new_id, plan.window.map(|w| (w, full)));
     {
         let mut cat = state.catalog.locked();
         cat.copy_user_data(id, new_id)?;
@@ -286,9 +372,10 @@ fn enhance_one(
 
 fn too_large() -> Error {
     Error::Invalid(tr!(
-        "Das Foto ist zu groß: Vergrößert werden Fotos bis {} MP.",
-        "The photo is too large: photos up to {} MP can be enlarged.",
-        superres::MAX_INPUT_PIXELS / 1_000_000
+        "Das Foto ist zu groß: Vergrößert werden Fotos bzw. Zuschnitte bis {} MP (Fotos bis {} MP).",
+        "The photo is too large: photos or crops up to {} MP can be enlarged (photos up to {} MP).",
+        superres::MAX_INPUT_PIXELS / 1_000_000,
+        superres::MAX_SOURCE_PIXELS / 1_000_000
     ))
 }
 
@@ -325,9 +412,16 @@ fn free_target(state: &AppState, photo: &Path) -> Result<PathBuf, Error> {
 
 /// KI-Masken gehören zu einem Foto (Dateiname mit dessen ID, beim Löschen des
 /// Fotos aufgeräumt): Für die neue Fassung werden sie kopiert. Masken sind
-/// normiert und passen auf die doppelte Größe; fehlt eine Datei, bleibt die
-/// Maske wie sie ist (sie lässt sich neu berechnen).
-fn copy_ai_masks(state: &AppState, params: &mut DevelopParams, new_id: i64) {
+/// normiert und passen auf die doppelte Größe; wurde nur ein Ausschnitt
+/// (`window` in einer Quelle der Größe `full`) vergrößert, wird die Maske
+/// dafür neu abgetastet. Fehlt eine Datei, bleibt die Maske wie sie ist (sie
+/// lässt sich neu berechnen).
+fn copy_ai_masks(
+    state: &AppState,
+    params: &mut DevelopParams,
+    new_id: i64,
+    window: Option<(Window, (usize, usize))>,
+) {
     for layer in &mut params.masks {
         for shape in &mut layer.shapes {
             let lumenkorn_develop::params::MaskShape::Raster { mask_id, kind, .. } = shape else {
@@ -340,8 +434,20 @@ fn copy_ai_masks(state: &AppState, params: &mut DevelopParams, new_id: i64) {
             let Some(to) = state.masks.path(&new) else {
                 continue;
             };
-            match std::fs::copy(&from, &to) {
-                Ok(_) => *mask_id = new,
+            let res = match window {
+                Some((w, (fw, fh))) => match state.masks.get(mask_id) {
+                    Some(m) => state
+                        .masks
+                        .put(&new, &superres::window_mask(&m, fw, fh, w))
+                        .map_err(|e| e.to_string()),
+                    None => Err(tr_s("nicht lesbar", "not readable").into()),
+                },
+                None => std::fs::copy(&from, &to)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string()),
+            };
+            match res {
+                Ok(()) => *mask_id = new,
                 Err(e) => log::warn!("Maske {mask_id} nicht kopiert: {e}"),
             }
         }

@@ -406,7 +406,8 @@ Außerdem:
   dazu Objektivprofil, Kamera-Weißabgleich und Lichterschutz. Sehr dunkle Bereiche vertragen
   danach weniger Aufhellen. Jede neue Datei wird geprüft, bevor sie das Original ersetzt; was nicht
   mindestens 15 % kleiner wird, bleibt, wie es ist. Die Originale kommen in den Papierkorb oder
-  werden endgültig gelöscht; drei Stufen der Kompression stehen zur Wahl.
+  werden endgültig gelöscht. Drei Stufen der Kompression (gering, mittel, stark) stehen zur Wahl;
+  der Dialog schätzt für jede aus der Bildgröße, wie groß die Fotos danach sind.
 
 ## Masken (lokale Anpassungen)
 
@@ -522,8 +523,13 @@ DNG-Datei `Name-SR.dng` (16-Bit-Gleitkomma) neben das Original gelegt, das unver
   des Netzes: keine Nähte. Vorher wird das lineare Bild um zwei Blenden abgedunkelt und mit weicher
   Schulter sRGB-kodiert, danach wird das Ergebnis wieder verkleinert und die Abweichung zum Original
   zurückgerechnet. Farbe und Helligkeit stimmen so genau mit dem Original überein.
-- Fotos bis 50 MP. Ein 24-MP-RAW wird rund 350 MB groß und braucht auf dem Prozessor etwa eine
-  Minute, mit Grafikkarte deutlich weniger.
+- Ist das Foto zugeschnitten, wird nur der Zuschnitt (mit etwas Rand) vergrößert: Das Ergebnis ist
+  doppelt so groß wie der Zuschnitt, Zuschnitt und Masken werden darauf umgerechnet, Geraderichten
+  bleibt einstellbar. Bei korrigierter Perspektive wird das ganze Foto vergrößert. Lichter/Tiefen,
+  Klarheit und Dunst beziehen sich danach auf den Zuschnitt und können etwas anders wirken. Der
+  Dialog zeigt die Größe vorher und nachher.
+- Bis 50 MP nach dem Zuschnitt (Fotos bis 120 MP). Ein 24-MP-RAW wird rund 350 MB groß und braucht
+  auf dem Prozessor etwa eine Minute, mit Grafikkarte deutlich weniger.
 
 ### Reparatur
 

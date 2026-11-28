@@ -1004,6 +1004,15 @@ export const mock = {
           archivedBefore: done.reduce((n, i) => n + (i.archivedFrom ?? 0), 0),
           archivedAfter: done.reduce((n, i) => n + i.size, 0),
           trashSupported: true,
+          estimate: Object.fromEntries(
+            (
+              [
+                ["high", 0.37],
+                ["balanced", 0.24],
+                ["small", 0.18],
+              ] as const
+            ).map(([q, f]) => [q, Math.round(left.reduce((n, i) => n + i.size, 0) * f)]),
+          ),
         });
       }
       case "archive_folder": {
@@ -1035,6 +1044,23 @@ export const mock = {
         };
         setTimeout(step, 100);
         return out(null);
+      }
+      case "superres_plan": {
+        // Vereinfacht: Zuschnitt und Drehung aus der Bearbeitung, ohne Geraderichten
+        return out(
+          (a.ids as number[]).map((id) => {
+            const i = images.find((x) => x.id === id);
+            const e = { ...DEFAULT_PARAMS, ...(i?.edit ?? {}) };
+            if (!i?.width || !i.height) return { id, before: null, after: null, inputPixels: null, cropped: false, perspective: false, tooLarge: false };
+            const [fw, fh] = e.rotate % 2 ? [i.height, i.width] : [i.width, i.height];
+            const c = e.crop;
+            const before: [number, number] = c ? [Math.round(c.w * fw), Math.round(c.h * fh)] : [fw, fh];
+            const perspective = !!c && (e.perspectiveVertical !== 0 || e.perspectiveHorizontal !== 0);
+            const cropped = !!c && !perspective;
+            const inputPixels = cropped ? (before[0] + 48) * (before[1] + 48) : i.width * i.height;
+            return { id, before, after: [before[0] * 2, before[1] * 2], inputPixels, cropped, perspective, tooLarge: inputPixels > 50e6 || i.width * i.height > 120e6 };
+          }),
+        );
       }
       case "superres_start": {
         const sel = images.filter((i) => a.ids.includes(i.id));

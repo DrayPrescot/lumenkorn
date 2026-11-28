@@ -97,7 +97,7 @@ pub fn straighten_scale(w: f32, h: f32, deg: f32) -> f32 {
 /// Stärkste Neigung der Bildebene bei Perspektive ±100
 pub const PERSPECTIVE_MAX_DEG: f64 = 30.0;
 
-type M3 = [[f64; 3]; 3];
+pub(crate) type M3 = [[f64; 3]; 3];
 
 fn mul(a: &M3, b: &M3) -> M3 {
     let mut r = [[0.0; 3]; 3];
@@ -419,7 +419,7 @@ pub fn crop_rect(width: usize, height: usize, c: Crop) -> (usize, usize, usize, 
 }
 
 /// Inverse einer 3×3-Matrix (`None`, wenn singulär)
-fn inv3(m: &M3) -> Option<M3> {
+pub(crate) fn inv3(m: &M3) -> Option<M3> {
     let c =
         |r0: usize, r1: usize, c0: usize, c1: usize| m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0];
     let det = m[0][0] * c(1, 2, 1, 2) - m[0][1] * c(1, 2, 0, 2) + m[0][2] * c(1, 2, 0, 1);

@@ -20,6 +20,9 @@ pub struct ArchiveCandidate {
     pub mtime: i64,
     pub quick_hash: String,
     pub orientation: Option<i64>,
+    /// Bildmaße laut Katalog (für die Schätzung der neuen Größe)
+    pub width: Option<i64>,
+    pub height: Option<i64>,
     pub missing: bool,
     /// Schon archiviert: Größe der Datei davor
     pub archived_from: Option<i64>,
@@ -68,7 +71,7 @@ impl Catalog {
         let filter = dir_filter(&paths::trim_dir(dir), true, &mut args);
         let mut st = self.conn.prepare(&format!(
             "SELECT i.id, i.root_id, i.path, i.kind, i.ext, i.size, i.mtime, i.quick_hash,
-                    i.orientation, i.missing, a.original_size
+                    i.orientation, i.missing, a.original_size, i.width, i.height
              FROM images i LEFT JOIN archived a ON a.image_id = i.id AND a.pending = 0
              WHERE {filter} ORDER BY i.path"
         ))?;
@@ -85,6 +88,8 @@ impl Catalog {
                 orientation: r.get(8)?,
                 missing: r.get(9)?,
                 archived_from: r.get(10)?,
+                width: r.get(11)?,
+                height: r.get(12)?,
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)

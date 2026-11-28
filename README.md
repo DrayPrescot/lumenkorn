@@ -215,8 +215,13 @@ the catalog before you let Lumenkorn loose on your whole collection.
   unchanged. The new photo takes over the edit, AI masks, rating, keywords, metadata and place.
   Noise reduction, repairs and lens correction are built into the new file; everything after them
   (white balance, exposure, masks, crop …) stays adjustable, because the model works on the linear
-  image before those steps. Photos up to 50 MP; a 24 MP raw becomes about 350 MB and takes about a
-  minute on the processor, much less with a graphics card.
+  image before those steps. If the photo is cropped, only the crop (with a small margin) is
+  enlarged, so the result is twice the size of the crop; crop and masks are converted to it,
+  straightening stays adjustable, and with a perspective correction the whole photo is enlarged.
+  Highlights/shadows, clarity and dehaze then refer to the crop and can look slightly different.
+  The dialog shows the size before and after. Up to 50 MP after cropping (photos up to 120 MP); a
+  24 MP raw becomes about 350 MB and takes about a minute on the processor, much less with a
+  graphics card.
 - History with undo/redo, snapshots, copy and paste of settings to many photos, and a
   "reset to original" button that asks before discarding everything.
 - **Presets:** right-click a photo → “New preset from this photo …” saves its edit under a name,
@@ -250,7 +255,8 @@ the catalog before you let Lumenkorn loose on your whole collection.
   develops it from the raw together with the lens profile, camera white balance and highlight
   protection. Very dark areas take less brightening afterwards. Each new file is checked before it
   replaces the original, and files that would not get at least 15 % smaller stay as they are.
-  Originals go to the trash or are deleted for good; three compression levels to choose from.
+  Originals go to the trash or are deleted for good. Three compression levels (low, medium,
+  strong); the dialog estimates the size after archiving for each, from the image size.
 
 ### Auto in your style
 Auto learns from your edits how you differ from its suggestions and adapts step by step,

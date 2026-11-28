@@ -81,6 +81,56 @@ pub struct ArchiveSummary {
     archived_before: u64,
     archived_after: u64,
     trash_supported: bool,
+    /// Geschätzte Größe der zu archivierenden Fotos danach, je Stufe
+    estimate: Estimate,
+}
+
+/// Größe danach je Stufe (Byte); die Felder heißen wie [`ArchiveQuality`]
+#[derive(Serialize, Debug, Default, PartialEq, Clone, Copy)]
+pub struct Estimate {
+    high: u64,
+    balanced: u64,
+    small: u64,
+}
+
+/// Byte je Pixel der neuen Fassung, gemessen an RAWs von sieben Kameras
+/// (Median; je nach Kamera und Rauschen etwa 0,6- bis 1,5-mal so viel): das
+/// Archiv-DNG bzw. ein Kamera-JPEG (Qualität 95), neu komprimiert. Für PNG,
+/// TIFF und WebP gilt der JPEG-Wert.
+fn bytes_per_pixel(plan: Plan, q: ArchiveQuality) -> f64 {
+    let dng = matches!(plan, Plan::Raw | Plan::Exr);
+    match (dng, q) {
+        (true, ArchiveQuality::High) => 0.44,
+        (true, ArchiveQuality::Balanced) => 0.29,
+        (true, ArchiveQuality::Small) => 0.22,
+        (false, ArchiveQuality::High) => 0.35,
+        (false, ArchiveQuality::Balanced) => 0.18,
+        (false, ArchiveQuality::Small) => 0.13,
+    }
+}
+
+/// Geschätzte Größe einer Datei danach. Ohne Bildmaße gilt eine typische
+/// Ausgangsgröße (RAW etwa 1,2, JPEG etwa 0,45 Byte je Pixel). Spart die neue
+/// Fassung weniger als [`MIN_SAVING`], bleibt das Original – wie beim
+/// Archivieren selbst.
+fn estimate_file(plan: Plan, size: u64, dims: Option<(u64, u64)>, q: ArchiveQuality) -> u64 {
+    let bpp = bytes_per_pixel(plan, q);
+    let new = match dims {
+        Some((w, h)) => (w * h) as f64 * bpp,
+        None => {
+            let typical = if matches!(plan, Plan::Raw | Plan::Exr) {
+                1.2
+            } else {
+                0.45
+            };
+            size as f64 * bpp / typical
+        }
+    };
+    if new > size as f64 * (1.0 - MIN_SAVING) {
+        size
+    } else {
+        new.round() as u64
+    }
 }
 
 fn summarize(candidates: &[ArchiveCandidate]) -> ArchiveSummary {
@@ -96,13 +146,24 @@ fn summarize(candidates: &[ArchiveCandidate]) -> ArchiveSummary {
             s.archived_after += c.size.max(0) as u64;
             continue;
         }
-        match plan_for(c) {
-            Some(Plan::Raw | Plan::Exr) => s.raw += 1,
-            Some(Plan::Jpeg) => s.jpeg += 1,
-            Some(Plan::Raster) => s.other += 1,
-            None => continue,
+        let Some(plan) = plan_for(c) else {
+            continue;
+        };
+        match plan {
+            Plan::Raw | Plan::Exr => s.raw += 1,
+            Plan::Jpeg => s.jpeg += 1,
+            Plan::Raster => s.other += 1,
         }
-        s.bytes += c.size.max(0) as u64;
+        let size = c.size.max(0) as u64;
+        s.bytes += size;
+        let dims = match (c.width, c.height) {
+            (Some(w), Some(h)) if w > 0 && h > 0 => Some((w as u64, h as u64)),
+            _ => None,
+        };
+        let est = |q| estimate_file(plan, size, dims, q);
+        s.estimate.high += est(ArchiveQuality::High);
+        s.estimate.balanced += est(ArchiveQuality::Balanced);
+        s.estimate.small += est(ArchiveQuality::Small);
     }
     s
 }
@@ -452,6 +513,8 @@ mod tests {
             mtime: 0,
             quick_hash: String::new(),
             orientation: None,
+            width: None,
+            height: None,
             missing: false,
             archived_from: None,
         }
@@ -507,6 +570,38 @@ mod tests {
             (s.archived, s.archived_before, s.archived_after),
             (1, 1000, 250)
         );
+    }
+
+    #[test]
+    fn estimate_depends_on_the_level() {
+        let q = [
+            ArchiveQuality::High,
+            ArchiveQuality::Balanced,
+            ArchiveQuality::Small,
+        ];
+        // 24-MP-RAW, 30 MB: stärkere Kompression, kleinere Datei
+        let raw: Vec<u64> = q
+            .iter()
+            .map(|&q| estimate_file(Plan::Raw, 30_000_000, Some((6000, 4000)), q))
+            .collect();
+        assert_eq!(raw, [10_560_000, 6_960_000, 5_280_000]);
+        // Schon kompaktes JPEG (2 MB, 12 MP): nur „stark“ spart genug, sonst bleibt es
+        let jpeg: Vec<u64> = q
+            .iter()
+            .map(|&q| estimate_file(Plan::Jpeg, 2_000_000, Some((4000, 3000)), q))
+            .collect();
+        assert_eq!(jpeg, [2_000_000, 2_000_000, 1_560_000]);
+        // Ohne Maße: Anteil an der Dateigröße
+        assert_eq!(
+            estimate_file(Plan::Raw, 12_000_000, None, ArchiveQuality::Balanced),
+            2_900_000
+        );
+
+        let mut big = cand("a.cr3", ImageKind::Raw, "cr3");
+        (big.size, big.width, big.height) = (30_000_000, Some(6000), Some(4000));
+        let s = summarize(&[big]);
+        assert!(s.estimate.high > s.estimate.balanced && s.estimate.balanced > s.estimate.small);
+        assert!(s.estimate.high < s.bytes);
     }
 
     #[test]

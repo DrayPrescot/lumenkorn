@@ -1,20 +1,26 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import { api, type SuperresPlan } from "../lib/api";
   import { lib } from "../lib/store.svelte";
   import { superres } from "../lib/superres.svelte";
-  import { estimate, MAX_INPUT_PIXELS } from "../lib/superresReport";
+  import { dims, estimate, MAX_INPUT_PIXELS, MAX_SOURCE_PIXELS, megapixels } from "../lib/superresReport";
   import { bytes } from "../lib/archiveReport";
-  import { num, t } from "../lib/i18n";
+  import { t } from "../lib/i18n";
 
-  // Fotos auf doppelte Kantenlänge vergrößern (neue DNG neben dem Original)
+  // Fotos auf doppelte Kantenlänge vergrößern (neue DNG neben dem Original);
+  // zugeschnittene nur im Zuschnitt
   let { ids, onclose }: { ids: number[]; onclose: () => void } = $props();
 
   // Auswahl beim Öffnen festhalten
   const wanted = untrack(() => new Set(ids));
   const photos = $derived(lib.images.filter((i) => wanted.has(i.id) && !i.missing));
-  const fitting = $derived(photos.filter((p) => !(p.width && p.height && p.width * p.height > MAX_INPUT_PIXELS)));
-  const est = $derived(estimate(photos));
-  const single = $derived(photos.length === 1 ? photos[0] : null);
+  /** Größen vom Backend (Zuschnitt, Drehung); `null` solange sie laden */
+  let plans = $state<SuperresPlan[] | null>(null);
+  const shown = $derived(plans ? plans.filter((p) => photos.some((i) => i.id === p.id)) : []);
+  const fitting = $derived(shown.filter((p) => !p.tooLarge));
+  const est = $derived(estimate(shown));
+  const single = $derived(shown.length === 1 ? shown[0] : null);
+  const name = (id: number) => photos.find((i) => i.id === id)?.fileName ?? "";
   const ready = $derived(!!lib.ai?.upscaleReady);
   /** Das Modell wird geladen; danach geht es von selbst los */
   let waiting = $state(false);
@@ -24,6 +30,13 @@
   let confirmBtn = $state<HTMLButtonElement>();
 
   onMount(async () => {
+    try {
+      plans = await api.superresPlan([...wanted]);
+    } catch (e) {
+      lib.notify(String(e), "error");
+      onclose();
+      return;
+    }
     await tick();
     confirmBtn?.focus();
   });
@@ -75,7 +88,11 @@
     if (e.key === "Escape" && !busy) onclose();
   }
 
-  const px = (n: number) => num(n);
+  /** „3.000 × 2.000 → 6.000 × 4.000 Pixel (24 MP)“ */
+  const sizes = (p: SuperresPlan) =>
+    p.before && p.after
+      ? t("{before} → {after} Pixel ({mp} MP)", { before: dims(p.before), after: dims(p.after), mp: megapixels(p.after) })
+      : t("Größe unbekannt");
 </script>
 
 <svelte:window onkeydowncapture={onkeydown} />
@@ -92,27 +109,46 @@
   >
     <h3>{t("Super-Auflösung")}</h3>
 
-    {#if single && single.width && single.height}
+    {#if !plans}
+      <p class="meta">{t("Größen werden berechnet …")}</p>
+    {:else if single}
       <p>
-        {t("„{name}“ wird auf doppelte Breite und Höhe vergrößert: {w} × {h} → {w2} × {h2} Pixel.", {
-          name: single.fileName,
-          w: px(single.width),
-          h: px(single.height),
-          w2: px(single.width * 2),
-          h2: px(single.height * 2),
-        })}
+        {single.cropped
+          ? t("Der Zuschnitt von „{name}“ wird auf doppelte Breite und Höhe vergrößert:", { name: name(single.id) })
+          : t("„{name}“ wird auf doppelte Breite und Höhe vergrößert:", { name: name(single.id) })}
       </p>
+      <p class="size">{sizes(single)}</p>
+      {#if single.perspective}
+        <p class="meta">{t("Wegen der Perspektivkorrektur wird das ganze Foto vergrößert, der Zuschnitt bleibt änderbar.")}</p>
+      {/if}
     {:else}
-      <p>{t(fitting.length === 1 ? "{n} Foto wird auf doppelte Breite und Höhe vergrößert (viermal so viele Pixel)." : "{n} Fotos werden auf doppelte Breite und Höhe vergrößert (viermal so viele Pixel).", { n: fitting.length })}</p>
-    {/if}
-    <p class="meta">
-      {t("Neben jedem Original entsteht eine neue, verlustfreie DNG-Datei „Name-SR.dng“, zusammen etwa {size}. Sie übernimmt Bearbeitung, Bewertung, Schlagworte und Metadaten. Rauschreduzierung, Reparaturen und Objektivkorrektur sind eingerechnet, alles andere bleibt einstellbar. Das Original bleibt unverändert.", { size: bytes(est.bytes) })}
-    </p>
-    <p class="meta">{t("Je 24-MP-Foto dauert es auf dem Prozessor etwa eine Minute, mit Grafikkarte deutlich kürzer.")}</p>
-    {#if est.tooLarge}
-      <p class="warn">
-        {t(est.tooLarge === 1 ? "{n} Foto ist größer als {mp} MP und wird ausgelassen." : "{n} Fotos sind größer als {mp} MP und werden ausgelassen.", { n: est.tooLarge, mp: MAX_INPUT_PIXELS / 1e6 })}
+      <p>
+        {t(fitting.length === 1 ? "{n} Foto wird auf doppelte Breite und Höhe vergrößert, zugeschnitten nur der Zuschnitt:" : "{n} Fotos werden auf doppelte Breite und Höhe vergrößert, zugeschnittene nur im Zuschnitt:", { n: fitting.length })}
       </p>
+      <ul class="list">
+        {#each shown as p (p.id)}
+          <li class:skip={p.tooLarge}>
+            <span class="file" title={name(p.id)}>{name(p.id)}</span>
+            <span class="dim">
+              {sizes(p)}{#if p.cropped}{" · "}{t("Zuschnitt")}{:else if p.perspective}{" · "}{t("ganzes Foto (Perspektive)")}{/if}{#if p.tooLarge}{" · "}{t("zu groß")}{/if}
+            </span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if plans}
+      <p class="meta">
+        {t("Neben jedem Original entsteht eine neue, verlustfreie DNG-Datei „Name-SR.dng“, zusammen etwa {size}. Bei zugeschnittenen Fotos enthält sie nur den Zuschnitt mit etwas Rand. Sie übernimmt Bearbeitung, Bewertung, Schlagworte und Metadaten. Rauschreduzierung, Reparaturen und Objektivkorrektur sind eingerechnet, alles andere bleibt einstellbar. Das Original bleibt unverändert.", { size: bytes(est.bytes) })}
+      </p>
+      {#if est.cropped}
+        <p class="meta">{t("Lichter/Tiefen, Klarheit und Dunst beziehen sich danach auf den Zuschnitt und können etwas anders wirken.")}</p>
+      {/if}
+      <p class="meta">{t("Je 24-MP-Foto dauert es auf dem Prozessor etwa eine Minute, mit Grafikkarte deutlich kürzer.")}</p>
+      {#if est.tooLarge}
+        <p class="warn">
+          {t(est.tooLarge === 1 ? "{n} Foto ist zu groß und wird ausgelassen (bis {mp} MP nach dem Zuschnitt, Fotos bis {src} MP)." : "{n} Fotos sind zu groß und werden ausgelassen (bis {mp} MP nach dem Zuschnitt, Fotos bis {src} MP).", { n: est.tooLarge, mp: MAX_INPUT_PIXELS / 1e6, src: MAX_SOURCE_PIXELS / 1e6 })}
+        </p>
+      {/if}
     {/if}
     {#if !ready}
       <p class="box">
@@ -163,6 +199,38 @@
   }
   p {
     margin: 0;
+  }
+  .size {
+    font-size: var(--step-1);
+    font-variant-numeric: tabular-nums;
+  }
+  .list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-height: 180px;
+    overflow: auto;
+    display: grid;
+    gap: 4px;
+  }
+  .list li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .list .file {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .list .dim {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .list .skip {
+    opacity: 0.55;
   }
   .meta {
     color: var(--muted);

@@ -17,6 +17,13 @@ export function savedPercent(before: number, after: number): number {
   return before > 0 ? Math.round((100 * (before - after)) / before) : 0;
 }
 
+/** Geschätzte Größe nach dem Archivieren mit einer Stufe */
+export function estimateText(before: number, after: number): string {
+  const percent = savedPercent(before, after);
+  if (percent < 1) return t("bleibt etwa gleich groß");
+  return t("etwa {size}, {percent} % kleiner", { size: bytes(after), percent });
+}
+
 /** Meldung am Ende eines Durchgangs */
 export function finishedMessage(p: ArchiveProgress): { text: string; error: boolean } {
   const parts: string[] = [];

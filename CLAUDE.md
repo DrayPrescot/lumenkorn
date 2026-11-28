@@ -19,7 +19,10 @@ Rust + Tauri 2 im Backend, Svelte 5 im Frontend. Ausführliche Beschreibung in
   den Push – im Zweifel kurz nachfragen.
 - **GitHub-Actions-Minuten sind knapp.** Reine Doku-Commits mit `[skip ci]` in
   der Nachricht, damit kein MSI gebaut wird. Releases entstehen lokal
-  (siehe „Release“).
+  (siehe „Release“). **Ausnahme Website:** Cloudflare Pages baut `site/` nicht,
+  wenn `[skip ci]` irgendwo in der Nachricht des neuesten Commits steht (auch im
+  Text). Website-Änderungen deshalb als eigenen Commit nur unter `site/` und ohne
+  `[skip ci]`: Die CI ignoriert `site/**` ohnehin (`paths-ignore`).
 - **Commit-Autor:** `DrayPrescot <DrayPrescot@users.noreply.github.com>`, z. B.
   `git -c user.name=DrayPrescot -c user.email=DrayPrescot@users.noreply.github.com commit …`.
   Die Autorenschaft nicht auf andere Namen umschreiben, auch wenn ein Hook das

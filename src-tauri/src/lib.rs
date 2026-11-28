@@ -271,6 +271,7 @@ pub fn run() {
             ai::mask_subject,
             ai::semantic_search,
             ai::superres_cancel,
+            ai::superres_plan,
             ai::superres_start,
             album::export::album_export,
             album::export::album_export_cancel,

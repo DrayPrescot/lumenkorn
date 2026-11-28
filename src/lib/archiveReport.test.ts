@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArchiveProgress } from "./api";
-import { bytes, finishedMessage, savedPercent } from "./archiveReport";
+import { bytes, estimateText, finishedMessage, savedPercent } from "./archiveReport";
 
 const progress = (p: Partial<ArchiveProgress>): ArchiveProgress => ({
   done: 0,
@@ -21,6 +21,11 @@ describe("archiveReport", () => {
     expect(savedPercent(1000, 250)).toBe(75);
     expect(savedPercent(0, 0)).toBe(0);
     expect(savedPercent(3, 2)).toBe(33);
+  });
+
+  it("beschreibt die geschätzte Größe je Stufe", () => {
+    expect(estimateText(10_000_000_000, 2_400_000_000)).toMatch(/^etwa 2[.,]4 GB, 76 % kleiner$/);
+    expect(estimateText(5_000_000, 5_000_000)).toBe("bleibt etwa gleich groß");
   });
 
   it("zeigt Größen mit passender Einheit", () => {

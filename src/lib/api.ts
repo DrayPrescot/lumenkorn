@@ -921,6 +921,21 @@ export interface SuperresProgress {
   cancelled: boolean;
 }
 
+/** Was beim Vergrößern eines Fotos entsteht (`superres_plan`) */
+export interface SuperresPlan {
+  id: number;
+  /** Größe nach Drehen und Zuschnitt vorher und im Ergebnis; `null` ohne Bildmaße */
+  before: [number, number] | null;
+  after: [number, number] | null;
+  /** Pixel, die das Modell rechnet (Zuschnitt mit Rand bzw. ganzes Foto) */
+  inputPixels: number | null;
+  /** Nur der Zuschnitt wird vergrößert */
+  cropped: boolean;
+  /** Zugeschnitten, aber mit Perspektivkorrektur: das ganze Foto */
+  perspective: boolean;
+  tooLarge: boolean;
+}
+
 /** Wie stark beim Archivieren komprimiert wird */
 export type ArchiveQuality = "high" | "balanced" | "small";
 
@@ -938,6 +953,8 @@ export interface ArchiveSummary {
   archivedBefore: number;
   archivedAfter: number;
   trashSupported: boolean;
+  /** Geschätzte Größe der noch zu archivierenden Fotos danach, je Stufe */
+  estimate: Record<ArchiveQuality, number>;
 }
 
 export interface ArchiveProgress {
@@ -1187,6 +1204,7 @@ export const api = {
     call<void>("archive_folder", { path, quality, toTrash }),
   archiveCancel: () => call<void>("archive_cancel"),
   /** Läuft im Hintergrund, Fortschritt per `superres-progress` */
+  superresPlan: (ids: number[]) => call<SuperresPlan[]>("superres_plan", { ids }),
   superresStart: (ids: number[]) => call<void>("superres_start", { ids }),
   superresCancel: () => call<void>("superres_cancel"),
   renamePreview: (ids: number[], options: RenameOptions) => call<RenameItem[]>("rename_preview", { ids, options }),

@@ -19,14 +19,25 @@
 //!   Verkleinert muss das Ergebnis wieder das Original ergeben; die Abweichung
 //!   wird (weich vergrößert) abgezogen. Feine Details bleiben, Farbe und
 //!   Helligkeit stammen exakt vom Original.
+//! - **Zuschnitt:** Ist das Foto zugeschnitten, wird nur der Zuschnitt (mit
+//!   etwas Umgebung) vergrößert ([`plan`]); Zuschnitt und Masken der neuen
+//!   Fassung werden auf diesen Ausschnitt umgerechnet. Geraderichten bleibt
+//!   einstellbar (eine Drehung um die Bildmitte lässt sich exakt umrechnen);
+//!   bei korrigierter Perspektive hängt die Abbildung von der Bildgröße ab,
+//!   dann wird weiter das ganze Foto vergrößert. Lichter/Tiefen, Klarheit und
+//!   Dunst rechnen mit Karten relativ zur Bildgröße und wirken auf dem
+//!   Ausschnitt etwas örtlicher.
 
 use crate::archive::{ArchiveInfo, Encoding};
 use crate::color::{linear_to_srgb, srgb_to_linear};
 use crate::dng::{FLOAT_TILE, FloatParts, FloatTileWriter, encode_float_tile};
 use crate::error::{Error, Result};
+use crate::geometry::{Warp, crop_rect, inv3};
 use crate::i18n::tr_s;
 use crate::image_f32::ImageF32;
+use crate::masks::GrayMask;
 use crate::output::ExportMeta;
+use crate::params::{Crop, DevelopParams, MaskShape};
 use rayon::prelude::*;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,6 +53,9 @@ const GAIN: f32 = 0.25;
 /// Größte Eingabe: Das Ergebnis hat viermal so viele Pixel, und beim Öffnen
 /// liegt es einmal in Gleitkomma im Speicher (bei 50 MP rund 2,4 GB)
 pub const MAX_INPUT_PIXELS: usize = 50_000_000;
+/// Größte Quelle: Auch für einen Zuschnitt wird das ganze Foto geladen und
+/// vorbereitet (bei 120 MP rund 1,4 GB in Gleitkomma)
+pub const MAX_SOURCE_PIXELS: usize = 120_000_000;
 /// Kantenlänge der eingebetteten Vorschau
 const PREVIEW: usize = 2560;
 
@@ -78,17 +92,335 @@ impl SrInput {
             highlight_ev,
         }
     }
+
+    /// Nur den Ausschnitt `w` behalten (siehe [`plan`])
+    pub fn crop_to(&mut self, w: Window) {
+        let img = &self.image;
+        let (x0, y0) = (w.x.min(img.width), w.y.min(img.height));
+        let (cw, ch) = (w.width.min(img.width - x0), w.height.min(img.height - y0));
+        self.image = ImageF32::from_fn(cw, ch, |x, y| img.get(x0 + x, y0 + y));
+    }
 }
 
 /// Bearbeitung für die vergrößerte Fassung: Rauschreduzierung, Reparaturen
 /// und Objektivkorrektur stecken schon darin, alles andere gilt weiter
 /// (Masken und Zuschnitt sind normiert und passen auf jede Größe).
-pub fn params_for_result(params: &crate::DevelopParams) -> crate::DevelopParams {
+pub fn params_for_result(params: &DevelopParams) -> DevelopParams {
     let mut p = params.clone();
     p.denoise = None;
     p.repairs.clear();
     p.lens_correction = false;
     p
+}
+
+/// Ausschnitt der Quelle in Pixeln (Originalausrichtung wie
+/// [`SrInput::prepare`])
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
+/// Was von einem Foto vergrößert wird
+#[derive(Debug, Clone)]
+pub struct Plan {
+    /// Ausschnitt der Quelle; `None`: das ganze Foto
+    pub window: Option<Window>,
+    /// Pixel, die das Modell rechnet (Ausschnitt bzw. ganzes Foto)
+    pub input_pixels: usize,
+    /// Größe nach Drehen und Zuschnitt vorher und im Ergebnis – so groß wird
+    /// ein Export
+    pub before: (usize, usize),
+    pub after: (usize, usize),
+    /// Zugeschnitten, aber die Perspektive ist korrigiert: ganzes Foto
+    pub perspective: bool,
+    /// Bearbeitung der neuen Fassung: ohne Eingerechnetes
+    /// ([`params_for_result`]), Zuschnitt und Masken auf den Ausschnitt
+    /// umgerechnet. KI-Masken (Dateien) passt [`window_mask`] an.
+    pub params: DevelopParams,
+}
+
+/// Rand um den Zuschnitt (Pixel der Quelle): Bis dorthin sieht das Netz echte
+/// Umgebung statt Spiegelung, das Ergebnis im Zuschnitt ist also dasselbe wie
+/// beim ganzen Foto; Geraderichten tastet etwas darüber hinaus ab.
+const CONTEXT: f64 = MARGIN as f64;
+/// Deckt der Ausschnitt fast das ganze Foto ab, wird das ganze vergrößert
+/// (der Zuschnitt bleibt dann änderbar)
+const MAX_WINDOW_SHARE: f64 = 0.9;
+
+/// Plant die Vergrößerung eines Fotos der Größe `width`×`height`
+/// (Originalausrichtung) mit der Bearbeitung `params`.
+pub fn plan(width: usize, height: usize, params: &DevelopParams) -> Plan {
+    let p = params.sanitized();
+    let (fw, fh) = if p.rotate % 2 == 1 {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let cropped = |w: usize, h: usize, c: Option<Crop>| match c {
+        Some(c) if w > 0 && h > 0 => {
+            let (_, _, cw, ch) = crop_rect(w, h, c);
+            (cw, ch)
+        }
+        _ => (w, h),
+    };
+    let before = cropped(fw, fh, p.crop);
+    let whole = |perspective| Plan {
+        window: None,
+        input_pixels: width * height,
+        before,
+        after: cropped(fw * SCALE, fh * SCALE, p.crop),
+        perspective,
+        params: params_for_result(params),
+    };
+    let Some(crop) = p.crop.filter(|_| fw > 0 && fh > 0) else {
+        return whole(false);
+    };
+    if p.perspective_vertical != 0.0 || p.perspective_horizontal != 0.0 {
+        return whole(true);
+    }
+    let Some((r, crop2)) = frame_window(fw, fh, &p, crop) else {
+        return whole(false);
+    };
+    let (ww, wh) = (r[2] - r[0], r[3] - r[1]);
+    if (ww * wh) as f64 > MAX_WINDOW_SHARE * (fw * fh) as f64 {
+        return whole(false);
+    }
+    let win = frame_to_source(r, p.rotate, p.flip_horizontal, width, height);
+    let mut result = params_for_result(params);
+    result.crop = crop2;
+    shift_masks(&mut result, width, height, win);
+    Plan {
+        window: Some(win),
+        input_pixels: ww * wh,
+        before,
+        after: cropped(ww * SCALE, wh * SCALE, crop2),
+        perspective: false,
+        params: result,
+    }
+}
+
+/// Projektive Abbildung (zeilenweise 3×3) auf einen Punkt anwenden
+fn map(m: &[f64; 9], x: f64, y: f64) -> Option<(f64, f64)> {
+    let z = m[6] * x + m[7] * y + m[8];
+    (z.abs() > 1e-12).then(|| {
+        (
+            (m[0] * x + m[1] * y + m[2]) / z,
+            (m[3] * x + m[4] * y + m[5]) / z,
+        )
+    })
+}
+
+fn warp_matrix(w: &Warp) -> [f64; 9] {
+    w.m.map(f64::from)
+}
+
+fn inverse(m: &[f64; 9]) -> Option<[f64; 9]> {
+    let a = inv3(&[[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]])?;
+    Some(std::array::from_fn(|i| a[i / 3][i % 3]))
+}
+
+/// Ausschnitt im gedrehten Rahmen (`fw`×`fh`, Pixel: x0, y0, x1, y1), der den
+/// Zuschnitt samt Rand enthält, und der Zuschnitt darin. Mit Geraderichten
+/// wird der Ausschnitt so weit vergrößert, bis der Zuschnitt nach dem (dort
+/// eigenen) Vergrößern gegen leere Ecken noch ganz hineinpasst – im
+/// äußersten Fall ist es das ganze Foto.
+fn frame_window(
+    fw: usize,
+    fh: usize,
+    p: &DevelopParams,
+    crop: Crop,
+) -> Option<([usize; 4], Option<Crop>)> {
+    let (fwf, fhf) = (fw as f64, fh as f64);
+    let warp = Warp::new(fw, fh, p).map(|w| warp_matrix(&w));
+    let (x0, y0) = (crop.x as f64 * fwf, crop.y as f64 * fhf);
+    let (x1, y1) = (x0 + crop.w as f64 * fwf, y0 + crop.h as f64 * fhf);
+    // Ecken des Zuschnitts im Rahmen vor dem Geraderichten
+    let pts: Vec<(f64, f64)> = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        .iter()
+        .map(|&(x, y)| match &warp {
+            Some(m) => map(m, x, y),
+            None => Some((x, y)),
+        })
+        .collect::<Option<_>>()?;
+    let bounds = |pts: &[(f64, f64)]| {
+        pts.iter()
+            .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, &(x, y)| {
+                [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
+            })
+    };
+    let b = bounds(&pts);
+    // Mit Geraderichten bekommt der Ausschnitt das Seitenverhältnis des Fotos:
+    // Die Vergrößerung gegen leere Ecken hängt nur davon ab, der Ausschnitt
+    // wird also genauso vergrößert wie das ganze Foto, und der Zuschnitt
+    // behält seine Größe in Pixeln (die Umrechnung ist eine Verschiebung).
+    let (cx, cy) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+    let framed = |ww: f64| -> [usize; 4] {
+        let ww = ww.min(fwf);
+        let wh = (ww * fhf / fwf).min(fhf);
+        let x0 = (cx - ww / 2.0).clamp(0.0, fwf - ww).round();
+        let y0 = (cy - wh / 2.0).clamp(0.0, fhf - wh).round();
+        [
+            x0 as usize,
+            y0 as usize,
+            ((x0 + ww).round() as usize).min(fw),
+            ((y0 + wh).round() as usize).min(fh),
+        ]
+    };
+    let mut ww = (b[2] - b[0] + 2.0 * CONTEXT).max((b[3] - b[1] + 2.0 * CONTEXT) * fwf / fhf);
+    let mut r = if warp.is_some() {
+        framed(ww)
+    } else {
+        // Auf ganze Pixel nach außen (Rundungsrauschen der normierten Werte nicht)
+        let (lo, hi) = (|v: f64| (v + 1e-3).floor(), |v: f64| (v - 1e-3).ceil());
+        [
+            lo(b[0] - CONTEXT).clamp(0.0, fwf) as usize,
+            lo(b[1] - CONTEXT).clamp(0.0, fhf) as usize,
+            hi(b[2] + CONTEXT).clamp(0.0, fwf) as usize,
+            hi(b[3] + CONTEXT).clamp(0.0, fhf) as usize,
+        ]
+    };
+    for _ in 0..64 {
+        let (rw, rh) = (r[2].saturating_sub(r[0]), r[3].saturating_sub(r[1]));
+        if rw == 0 || rh == 0 {
+            return None;
+        }
+        // Zuschnitt im Ausschnitt nach dessen Geraderichten
+        let inv = match Warp::new(rw, rh, p) {
+            Some(w) => Some(inverse(&warp_matrix(&w))?),
+            None => None,
+        };
+        let q: Vec<(f64, f64)> = pts
+            .iter()
+            .map(|&(x, y)| {
+                let (sx, sy) = (x - r[0] as f64, y - r[1] as f64);
+                match &inv {
+                    Some(m) => map(m, sx, sy),
+                    None => Some((sx, sy)),
+                }
+            })
+            .collect::<Option<_>>()?;
+        let c = bounds(&q);
+        let n = [
+            c[0] / rw as f64,
+            c[1] / rh as f64,
+            c[2] / rw as f64,
+            c[3] / rh as f64,
+        ];
+        const EPS: f64 = 1e-4;
+        if n[0] >= -EPS && n[1] >= -EPS && n[2] <= 1.0 + EPS && n[3] <= 1.0 + EPS {
+            let (nx, ny) = (n[0].clamp(0.0, 1.0), n[1].clamp(0.0, 1.0));
+            let c = Crop {
+                x: nx as f32,
+                y: ny as f32,
+                w: (n[2].clamp(0.0, 1.0) - nx) as f32,
+                h: (n[3].clamp(0.0, 1.0) - ny) as f32,
+            };
+            // Wie beim Speichern: ein (fast) voller Zuschnitt ist keiner
+            let crop2 = DevelopParams {
+                crop: Some(c),
+                ..Default::default()
+            }
+            .sanitized()
+            .crop;
+            return Some((r, crop2));
+        }
+        if r == [0, 0, fw, fh] {
+            return None;
+        }
+        // Passt der Zuschnitt nach dem Geraderichten nicht ganz hinein: größer
+        ww = (ww * 1.125).max(ww + 16.0);
+        r = framed(ww);
+    }
+    None
+}
+
+/// Rechteck im gedrehten (und gespiegelten) Rahmen → Quelle in
+/// Originalausrichtung (`width`×`height`). Umkehrung von
+/// `geometry::rotate_quarters` und `flip_h`.
+fn frame_to_source(r: [usize; 4], rotate: u8, flip: bool, width: usize, height: usize) -> Window {
+    let fw = if rotate % 2 == 1 { height } else { width };
+    let (w, h) = (width as i64, height as i64);
+    let back = |tx: usize, ty: usize| -> (i64, i64) {
+        let tx = if flip { fw - tx } else { tx } as i64;
+        let ty = ty as i64;
+        match rotate % 4 {
+            1 => (ty, h - tx),
+            2 => (w - tx, h - ty),
+            3 => (w - ty, tx),
+            _ => (tx, ty),
+        }
+    };
+    let (a, b) = (back(r[0], r[1]), back(r[2], r[3]));
+    let (x0, x1) = (a.0.min(b.0).clamp(0, w), a.0.max(b.0).clamp(0, w));
+    let (y0, y1) = (a.1.min(b.1).clamp(0, h), a.1.max(b.1).clamp(0, h));
+    Window {
+        x: x0 as usize,
+        y: y0 as usize,
+        width: (x1 - x0) as usize,
+        height: (y1 - y0) as usize,
+    }
+}
+
+/// Masken (normiert auf die ganze Quelle) auf den Ausschnitt umrechnen.
+/// Radien gelten relativ zur langen Kante.
+fn shift_masks(p: &mut DevelopParams, width: usize, height: usize, win: Window) {
+    let (w, h) = (width as f32, height as f32);
+    let (wx, wy) = (win.x as f32, win.y as f32);
+    let (ww, wh) = (win.width.max(1) as f32, win.height.max(1) as f32);
+    let pt = |x: f32, y: f32| ((x * w - wx) / ww, (y * h - wy) / wh);
+    let radius = w.max(h) / ww.max(wh);
+    for layer in &mut p.masks {
+        for shape in &mut layer.shapes {
+            match shape {
+                MaskShape::Linear { x0, y0, x1, y1, .. } => {
+                    (*x0, *y0) = pt(*x0, *y0);
+                    (*x1, *y1) = pt(*x1, *y1);
+                }
+                MaskShape::Radial { cx, cy, rx, ry, .. } => {
+                    (*cx, *cy) = pt(*cx, *cy);
+                    *rx *= radius;
+                    *ry *= radius;
+                }
+                MaskShape::Brush { strokes, .. } => {
+                    for s in strokes {
+                        for q in &mut s.points {
+                            let (x, y) = pt(q[0], q[1]);
+                            *q = [x, y];
+                        }
+                        s.radius *= radius;
+                    }
+                }
+                MaskShape::Color { samples, .. } => {
+                    for s in samples {
+                        (s.x, s.y) = pt(s.x, s.y);
+                    }
+                }
+                MaskShape::Raster { prompt, .. } => {
+                    // Klickpunkte außerhalb des Ausschnitts gehören nicht mehr dazu
+                    for q in prompt.iter_mut() {
+                        (q.x, q.y) = pt(q.x, q.y);
+                    }
+                    prompt.retain(|q| (0.0..=1.0).contains(&q.x) && (0.0..=1.0).contains(&q.y));
+                }
+            }
+        }
+    }
+}
+
+/// KI-Maske (normiert auf die ganze Quelle `width`×`height`) für den
+/// Ausschnitt `win` neu abtasten, in ihrer bisherigen Auflösung
+pub fn window_mask(mask: &GrayMask, width: usize, height: usize, win: Window) -> image::GrayImage {
+    let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+    let nw = ((mask.width as f32 * win.width as f32 / w).round() as u32).max(1);
+    let nh = ((mask.height as f32 * win.height as f32 / h).round() as u32).max(1);
+    image::GrayImage::from_fn(nw, nh, |x, y| {
+        let u = (win.x as f32 + (x as f32 + 0.5) / nw as f32 * win.width as f32) / w;
+        let v = (win.y as f32 + (y as f32 + 0.5) / nh as f32 * win.height as f32) / h;
+        image::Luma([(mask.sample(u, v) * 255.0).round().clamp(0.0, 255.0) as u8])
+    })
 }
 
 /// Kodierung für das Modell: abdunkeln, weiche Schulter bis zur Spitze, sRGB
@@ -626,5 +958,312 @@ mod tests {
         let r = params_for_result(&p);
         assert!(r.denoise.is_none() && r.repairs.is_empty() && !r.lens_correction);
         assert_eq!(r.exposure, 0.5);
+    }
+
+    // --- Zuschnitt ---------------------------------------------------------
+
+    struct OneMask(&'static str, std::sync::Arc<GrayMask>);
+
+    impl crate::MaskSource for OneMask {
+        fn get(&self, id: &str) -> Option<std::sync::Arc<GrayMask>> {
+            (id == self.0).then(|| self.1.clone())
+        }
+    }
+
+    fn raster(image: ImageF32) -> crate::Source {
+        crate::Source {
+            kind: crate::SourceKind::Raster,
+            full_width: image.width,
+            full_height: image.height,
+            image,
+            lens: None,
+            as_shot_kelvin: None,
+            highlight_ev: 0.0,
+        }
+    }
+
+    /// Weiches Testbild: ein Versatz um Bruchteile eines Pixels (Geraderichten)
+    /// ändert es kaum
+    fn smooth(w: usize, h: usize) -> ImageF32 {
+        ImageF32::from_fn(w, h, |x, y| {
+            let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
+            [
+                0.05 + 0.5 * u,
+                0.1 + 0.4 * v,
+                0.2 + 0.15 * (6.0 * u).sin() * (5.0 * v).cos(),
+            ]
+        })
+    }
+
+    /// Masken aller Arten mit eigener Belichtung
+    fn masked() -> Vec<crate::params::MaskLayer> {
+        use crate::params::{LocalAdjust, MaskLayer, Stroke};
+        let layer = |shape: MaskShape, exposure: f32| MaskLayer {
+            id: "l".into(),
+            name: "l".into(),
+            enabled: true,
+            shapes: vec![shape],
+            adjust: LocalAdjust {
+                exposure,
+                ..Default::default()
+            },
+        };
+        vec![
+            layer(
+                MaskShape::Radial {
+                    cx: 0.45,
+                    cy: 0.4,
+                    rx: 0.12,
+                    ry: 0.07,
+                    angle: 25.0,
+                    feather: 0.6,
+                    invert: false,
+                    subtract: false,
+                },
+                1.0,
+            ),
+            layer(
+                MaskShape::Linear {
+                    x0: 0.3,
+                    y0: 0.2,
+                    x1: 0.6,
+                    y1: 0.7,
+                    invert: false,
+                    subtract: false,
+                },
+                -0.7,
+            ),
+            layer(
+                MaskShape::Brush {
+                    strokes: vec![Stroke {
+                        points: vec![[0.35, 0.45], [0.5, 0.5], [0.55, 0.35]],
+                        radius: 0.03,
+                        feather: 0.5,
+                        opacity: 1.0,
+                        erase: false,
+                    }],
+                    subtract: false,
+                },
+                0.6,
+            ),
+            layer(
+                MaskShape::Raster {
+                    mask_id: "m".into(),
+                    kind: "subject".into(),
+                    prompt: vec![
+                        crate::params::PromptPoint {
+                            x: 0.45,
+                            y: 0.45,
+                            positive: true,
+                        },
+                        crate::params::PromptPoint {
+                            x: 0.95,
+                            y: 0.9,
+                            positive: false,
+                        },
+                    ],
+                    invert: false,
+                    subtract: false,
+                },
+                0.8,
+            ),
+        ]
+    }
+
+    fn ai_mask() -> GrayMask {
+        let (w, h) = (90, 60);
+        GrayMask {
+            width: w,
+            height: h,
+            data: (0..w * h)
+                .map(|i| {
+                    let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+                    (255.0 * (0.5 + 0.5 * (7.0 * x).sin() * (4.0 * y).cos())) as u8
+                })
+                .collect(),
+        }
+    }
+
+    /// Kern der Sache: Der Ausschnitt mit umgerechneter Bearbeitung ergibt
+    /// dasselbe Bild wie das ganze Foto mit seinem Zuschnitt – gedreht,
+    /// gespiegelt, gerade gerichtet und mit Masken jeder Art.
+    #[test]
+    fn crop_window_renders_the_same_picture() {
+        let (w, h) = (360, 240);
+        let full = raster(smooth(w, h));
+        let mask = std::sync::Arc::new(ai_mask());
+        for (rotate, flip, straighten) in [
+            (0u8, false, 0.0f32),
+            (1, true, 0.0),
+            (2, false, 0.0),
+            (3, true, 0.0),
+            (0, false, 7.0),
+            (1, false, -4.0),
+            (3, true, 11.0),
+        ] {
+            let params = crate::DevelopParams {
+                rotate,
+                flip_horizontal: flip,
+                straighten,
+                crop: Some(Crop {
+                    x: 0.3,
+                    y: 0.25,
+                    w: 0.33,
+                    h: 0.38,
+                }),
+                masks: masked(),
+                ..Default::default()
+            };
+            let pl = plan(w, h, &params);
+            let win = pl
+                .window
+                .unwrap_or_else(|| panic!("Ausschnitt bei {rotate}/{flip}/{straighten}"));
+            assert!(win.width * win.height < w * h * 3 / 4, "{win:?}");
+            assert_eq!(pl.input_pixels, win.width * win.height);
+
+            let a = crate::render_with(
+                &full,
+                &params,
+                &crate::RenderOptions {
+                    masks: &OneMask("m", mask.clone()),
+                    ..Default::default()
+                },
+            );
+            let mut sub = SrInput {
+                image: full.image.clone(),
+                scene: false,
+                kelvin: None,
+                highlight_ev: 0.0,
+            };
+            sub.crop_to(win);
+            let sub_mask = GrayMask::from_image(&window_mask(&mask, w, h, win));
+            let b = crate::render_with(
+                &raster(sub.image),
+                &pl.params,
+                &crate::RenderOptions {
+                    masks: &OneMask("m", std::sync::Arc::new(sub_mask)),
+                    ..Default::default()
+                },
+            );
+            let case = format!("Drehung {rotate}, Spiegeln {flip}, Geraderichten {straighten}");
+            assert_eq!((a.width, a.height), (b.width, b.height), "{case}");
+            assert_eq!(pl.before, (a.width, a.height), "{case}");
+            // Ohne Geraderichten liegen die Pixel genau übereinander, mit ihm
+            // höchstens um Bruchteile eines Pixels versetzt
+            let tol = if straighten == 0.0 { 2e-3 } else { 0.03 };
+            let worst = a
+                .data
+                .iter()
+                .zip(&b.data)
+                .flat_map(|(p, q)| (0..3).map(move |k| (p[k] - q[k]).abs()))
+                .fold(0f32, f32::max);
+            assert!(worst < tol, "{case}: Abweichung {worst}");
+            // Doppelt so groß wie der Zuschnitt (auf einen Pixel genau)
+            let (bw, bh) = pl.before;
+            assert!(
+                pl.after.0.abs_diff(2 * bw) <= 1 && pl.after.1.abs_diff(2 * bh) <= 1,
+                "{case}: {:?}",
+                pl.after
+            );
+        }
+    }
+
+    #[test]
+    fn whole_photo_without_crop_or_with_perspective() {
+        let p = crate::DevelopParams {
+            rotate: 1,
+            ..Default::default()
+        };
+        let pl = plan(6000, 4000, &p);
+        assert!(pl.window.is_none() && !pl.perspective);
+        assert_eq!(
+            (pl.before, pl.after, pl.input_pixels),
+            ((4000, 6000), (8000, 12000), 24_000_000)
+        );
+
+        let crop = Some(Crop {
+            x: 0.1,
+            y: 0.1,
+            w: 0.5,
+            h: 0.5,
+        });
+        let persp = crate::DevelopParams {
+            crop,
+            perspective_vertical: 20.0,
+            ..Default::default()
+        };
+        let pl = plan(6000, 4000, &persp);
+        assert!(pl.window.is_none() && pl.perspective);
+        assert_eq!((pl.before, pl.after), ((3000, 2000), (6000, 4000)));
+        assert_eq!(pl.params.crop, crop, "Zuschnitt bleibt");
+
+        // Fast voller Zuschnitt: lohnt sich nicht, das ganze Foto
+        let almost = crate::DevelopParams {
+            crop: Some(Crop {
+                x: 0.0,
+                y: 0.0,
+                w: 0.97,
+                h: 0.98,
+            }),
+            ..Default::default()
+        };
+        assert!(plan(6000, 4000, &almost).window.is_none());
+
+        // Zuschnitt ohne Drehung: genau der Zuschnitt plus Rand, der neue
+        // Zuschnitt schneidet nur den Rand ab
+        let c = crate::DevelopParams {
+            crop,
+            ..Default::default()
+        };
+        let pl = plan(6000, 4000, &c);
+        let win = pl.window.unwrap();
+        assert_eq!(
+            win,
+            Window {
+                x: 600 - MARGIN,
+                y: 400 - MARGIN,
+                width: 3000 + 2 * MARGIN,
+                height: 2000 + 2 * MARGIN
+            }
+        );
+        assert_eq!(
+            (pl.before, pl.after, pl.input_pixels),
+            ((3000, 2000), (6000, 4000), win.width * win.height)
+        );
+        // Klickpunkte außerhalb fallen weg
+        let with_masks = crate::DevelopParams {
+            crop,
+            masks: masked(),
+            ..Default::default()
+        };
+        let pl = plan(6000, 4000, &with_masks);
+        let MaskShape::Raster { prompt, .. } = &pl.params.masks[3].shapes[0] else {
+            panic!()
+        };
+        assert_eq!(prompt.len(), 1);
+    }
+
+    #[test]
+    fn window_mask_keeps_the_values() {
+        let m = ai_mask();
+        let win = Window {
+            x: 120,
+            y: 60,
+            width: 150,
+            height: 90,
+        };
+        let (w, h) = (360, 240);
+        let sub = GrayMask::from_image(&window_mask(&m, w, h, win));
+        assert_eq!((sub.width, sub.height), (38, 23));
+        for (u, v) in [(0.1, 0.2), (0.5, 0.5), (0.9, 0.7)] {
+            let (fu, fv) = (
+                (win.x as f32 + u * win.width as f32) / w as f32,
+                (win.y as f32 + v * win.height as f32) / h as f32,
+            );
+            assert!(
+                (sub.sample(u, v) - m.sample(fu, fv)).abs() < 0.04,
+                "{u} {v}"
+            );
+        }
     }
 }

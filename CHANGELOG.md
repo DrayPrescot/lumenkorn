@@ -6,6 +6,16 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Super resolution enlarges only the crop of a cropped photo (with a small margin): the new DNG is
+  twice the size of the crop, smaller and quicker to make, and photos over 50 MP can be enlarged
+  when the crop is smaller (photos up to 120 MP). Crop and masks of the new photo are converted to
+  the smaller image, straightening stays adjustable; with a perspective correction the whole photo
+  is still enlarged. The dialog shows the size before and after for every photo.
+- Archive: the compression levels are called low, medium and strong (before: high, balanced and
+  small, which read the wrong way round), and the dialog estimates the size after archiving for
+  each level instead of one fixed ratio.
+
 ## [1.2.14] – 2026-11-28
 
 ### Added

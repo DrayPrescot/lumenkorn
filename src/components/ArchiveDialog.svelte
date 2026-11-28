@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { api, type ArchiveQuality, type ArchiveSummary } from "../lib/api";
   import { archive, bytes, savedPercent } from "../lib/archive.svelte";
+  import { estimateText } from "../lib/archiveReport";
   import { lib } from "../lib/store.svelte";
   import { t } from "../lib/i18n";
 
@@ -15,10 +16,11 @@
   let confirmBtn = $state<HTMLButtonElement>();
   const left = $derived(summary ? summary.raw + summary.jpeg + summary.other : 0);
 
+  // Stärke der Kompression: gering = beste Qualität, stark = kleinste Dateien
   const QUALITIES: { value: ArchiveQuality; label: string; hint: string }[] = [
-    { value: "high", label: t("Hoch"), hint: t("Kaum Unterschied zum Original, spart weniger") },
-    { value: "balanced", label: t("Ausgewogen (empfohlen)"), hint: t("Für das Auge gleich, deutlich kleiner") },
-    { value: "small", label: t("Klein"), hint: t("Am kleinsten, in feinen Verläufen bei genauem Hinsehen sichtbar") },
+    { value: "high", label: t("Gering"), hint: t("Kaum Unterschied zum Original") },
+    { value: "balanced", label: t("Mittel (empfohlen)"), hint: t("Für das Auge gleich, deutlich kleiner") },
+    { value: "small", label: t("Stark"), hint: t("Am kleinsten, in feinen Verläufen bei genauem Hinsehen sichtbar") },
   ];
 
   onMount(async () => {
@@ -78,7 +80,7 @@
           })}
         </p>
         <ul class="kinds">
-          {#if summary.raw}<li>{t("{n} RAW → verlustbehaftetes DNG, etwa ein Viertel so groß", { n: summary.raw })}</li>{/if}
+          {#if summary.raw}<li>{t("{n} RAW → verlustbehaftetes DNG", { n: summary.raw })}</li>{/if}
           {#if summary.jpeg}<li>{t("{n} JPEG → neu komprimiert", { n: summary.jpeg })}</li>{/if}
           {#if summary.other}<li>{t("{n} PNG, TIFF oder WebP → JPEG", { n: summary.other })}</li>{/if}
         </ul>
@@ -110,9 +112,13 @@
           {#each QUALITIES as q (q.value)}
             <label>
               <input type="radio" bind:group={quality} value={q.value} />
-              <span>{q.label}<small>{q.hint}</small></span>
+              <span class="option">
+                <span class="row"><span>{q.label}</span><span class="est">{estimateText(summary.bytes, summary.estimate[q.value])}</span></span>
+                <small>{q.hint}</small>
+              </span>
             </label>
           {/each}
+          <small>{t("Geschätzt nach Bildgröße; je nach Kamera und Motiv kann es deutlich abweichen.")}</small>
         </fieldset>
 
         <fieldset class="originals">
@@ -202,8 +208,18 @@
     align-items: flex-start;
     gap: 6px;
   }
-  label span {
+  label .option {
     display: grid;
+    flex: 1;
+  }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .est {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
   small {
     color: var(--faint);
