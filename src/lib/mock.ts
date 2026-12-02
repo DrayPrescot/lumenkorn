@@ -351,6 +351,21 @@ function mockEmit(event: string, payload: unknown) {
 }
 let mockNc: { server: string; loginName: string; baseFolder: string } | null = null;
 let mockArchiveCancel = false;
+/** Attrappe für doppelte Dateien: jede neunte Datei eines Ordners gilt als Kopie der vorigen (gleiche Art) */
+function mockCopies(sel: Img[]): { copy: Img; keep: Img }[] {
+  return sel.flatMap((copy, k) => (k % 9 === 4 && sel[k - 1].ext === copy.ext ? [{ copy, keep: sel[k - 1] }] : []));
+}
+/** Zählung und Schätzung der noch zu archivierenden Fotos (Attrappe) */
+function mockArchiveCounts(left: Img[]) {
+  const bytes = left.reduce((n, i) => n + i.size, 0);
+  return {
+    raw: left.filter((i) => i.ext !== "jpg").length,
+    jpeg: left.filter((i) => i.ext === "jpg").length,
+    other: 0,
+    bytes,
+    estimate: { high: Math.round(bytes * 0.37), balanced: Math.round(bytes * 0.24), small: Math.round(bytes * 0.18) },
+  };
+}
 let mockUpscaleReady = false;
 let mockSuperresCancel = false;
 const mockShares = new Map<number, string>();
@@ -994,30 +1009,32 @@ export const mock = {
         const sel = images.filter((i) => i.dir === a.path || i.dir.startsWith(a.path + sep));
         const left = sel.filter((i) => !i.archivedFrom);
         const done = sel.filter((i) => i.archivedFrom);
+        const copies = mockCopies(sel);
+        const rel = (i: Img) => i.path.slice(a.path.length + 1);
         return out({
           photos: sel.length,
-          raw: left.filter((i) => i.ext !== "jpg").length,
-          jpeg: left.filter((i) => i.ext === "jpg").length,
-          other: 0,
-          bytes: left.reduce((n, i) => n + i.size, 0),
+          ...mockArchiveCounts(left),
           archived: done.length,
           archivedBefore: done.reduce((n, i) => n + (i.archivedFrom ?? 0), 0),
           archivedAfter: done.reduce((n, i) => n + i.size, 0),
           trashSupported: true,
-          estimate: Object.fromEntries(
-            (
-              [
-                ["high", 0.37],
-                ["balanced", 0.24],
-                ["small", 0.18],
-              ] as const
-            ).map(([q, f]) => [q, Math.round(left.reduce((n, i) => n + i.size, 0) * f)]),
-          ),
+          duplicates: copies.length
+            ? {
+                count: copies.length,
+                bytes: copies.reduce((n, c) => n + c.copy.size, 0),
+                files: copies.map((c) => ({ remove: rel(c.copy), keep: rel(c.keep) })),
+                remaining: mockArchiveCounts(left.filter((i) => !copies.some((c) => c.copy === i))),
+              }
+            : null,
         });
       }
       case "archive_folder": {
-        const left = images.filter((i) => (i.dir === a.path || i.dir.startsWith(a.path + sep)) && !i.archivedFrom);
-        const p = { done: 0, total: left.length, current: null as string | null, failed: [] as string[], archived: 0, kept: 0, before: 0, after: 0, finished: false, cancelled: false };
+        const sel = images.filter((i) => i.dir === a.path || i.dir.startsWith(a.path + sep));
+        const copies = a.removeDuplicates ? mockCopies(sel).map((c) => c.copy) : [];
+        for (const c of copies) images.splice(images.indexOf(c), 1);
+        const left = sel.filter((i) => !i.archivedFrom && !copies.includes(i));
+        const duplicateBytes = copies.reduce((n, c) => n + c.size, 0);
+        const p = { done: 0, total: left.length, current: null as string | null, failed: [] as string[], archived: 0, kept: 0, before: 0, after: 0, checking: false, duplicates: copies.length, duplicateBytes, finished: false, cancelled: false };
         mockArchiveCancel = false;
         const step = () => {
           const i = left[p.done];

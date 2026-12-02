@@ -11,6 +11,9 @@ const progress = (p: Partial<ArchiveProgress>): ArchiveProgress => ({
   kept: 0,
   before: 0,
   after: 0,
+  checking: false,
+  duplicates: 0,
+  duplicateBytes: 0,
   finished: true,
   cancelled: false,
   ...p,
@@ -49,6 +52,15 @@ describe("archiveReport", () => {
     expect(m.error).toBe(true);
     expect(m.text).toContain("a.cr3: kaputt");
     expect(m.text).not.toContain("b.cr3");
+  });
+
+  it("nennt entfernte doppelte Dateien, auch ohne Archivieren", () => {
+    const m = finishedMessage(progress({ duplicates: 3, duplicateBytes: 12_000_000 }));
+    expect(m.error).toBe(false);
+    expect(m.text).toBe("3 doppelte Dateien entfernt (12 MB).");
+    const both = finishedMessage(progress({ archived: 1, before: 4_000_000, after: 1_000_000, duplicates: 1, duplicateBytes: 2_000_000 }));
+    expect(both.text).toContain("1 doppelte Datei entfernt (2 MB).");
+    expect(both.text).toContain("75");
   });
 
   it("sagt etwas, auch wenn nichts zu tun war oder abgebrochen wurde", () => {

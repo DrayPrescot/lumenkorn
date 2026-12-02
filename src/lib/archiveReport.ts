@@ -37,8 +37,16 @@ export function finishedMessage(p: ArchiveProgress): { text: string; error: bool
         percent: savedPercent(p.before, p.after),
       }),
     );
-  } else if (!p.cancelled && !p.failed.length) {
+  } else if (!p.cancelled && !p.failed.length && !p.duplicates) {
     parts.push(t("Nichts zu archivieren."));
+  }
+  if (p.duplicates) {
+    parts.push(
+      t(p.duplicates === 1 ? "{n} doppelte Datei entfernt ({size})." : "{n} doppelte Dateien entfernt ({size}).", {
+        n: p.duplicates,
+        size: bytes(p.duplicateBytes),
+      }),
+    );
   }
   if (p.kept) {
     parts.push(t(p.kept === 1 ? "{n} Foto war schon kompakt und bleibt, wie es ist." : "{n} Fotos waren schon kompakt und bleiben, wie sie sind.", { n: p.kept }));

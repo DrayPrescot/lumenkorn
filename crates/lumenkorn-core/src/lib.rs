@@ -8,6 +8,7 @@
 
 pub mod archive;
 pub mod catalog;
+pub mod dedup;
 pub mod docstore;
 pub mod error;
 mod exif_guard;

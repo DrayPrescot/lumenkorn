@@ -26,16 +26,16 @@ pub struct RejectedSummary {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Failure {
-    path: String,
-    error: String,
+    pub(crate) path: String,
+    pub(crate) error: String,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteReport {
-    deleted: Vec<i64>,
-    bytes: i64,
-    failed: Vec<Failure>,
+    pub(crate) deleted: Vec<i64>,
+    pub(crate) bytes: i64,
+    pub(crate) failed: Vec<Failure>,
     to_trash: bool,
 }
 
@@ -90,6 +90,27 @@ fn delete_rejected_blocking(
     crate::cull_assist::learn_before_delete(state, &ids);
     // Liste unter Sperre holen, Dateien ohne Sperre löschen (Papierkorb kann dauern)
     let files = state.catalog.locked().rejected_files(&ids)?;
+    let report = delete_photos(state, &files, to_trash)?;
+    log::info!(
+        "{} abgelehnte Fotos gelöscht ({}, {} MB), {} Fehler",
+        report.deleted.len(),
+        if to_trash { "Papierkorb" } else { "endgültig" },
+        report.bytes / 1_000_000,
+        report.failed.len()
+    );
+    Ok(report)
+}
+
+/// Entfernt Fotos von der Platte (Papierkorb oder endgültig) samt
+/// Begleitdateien und gesichertem Original und nimmt sie aus dem Katalog.
+/// `files`: ID, Pfad, Größe. Fehlt eine Datei schon (ihr Ordner ist aber da),
+/// geht das Foto nur aus dem Katalog. Was die Fotos sind, prüft der Aufrufer.
+pub(crate) fn delete_photos(
+    state: &AppState,
+    files: &[(i64, String, i64)],
+    to_trash: bool,
+) -> Result<DeleteReport, Error> {
+    let ids: Vec<i64> = files.iter().map(|f| f.0).collect();
     // Gesicherte Originale („Bearbeitung ins Original übernehmen“) gehen mit dem
     // Foto: Ohne den Katalogeintrag zeigte sie danach keine Ansicht mehr
     let originals: std::collections::HashMap<i64, String> = state
@@ -102,7 +123,7 @@ fn delete_rejected_blocking(
     let mut deleted = Vec::new();
     let mut bytes = 0;
     let mut failed = Vec::new();
-    for (id, path, size) in &files {
+    for (id, path, size) in files {
         let p = Path::new(path);
         match remove(p, to_trash) {
             Ok(()) => {
@@ -143,13 +164,6 @@ fn delete_rejected_blocking(
     let faces = state.catalog.locked().forget_images(&deleted)?;
     crate::ai::forget_in_index(state, Some(&deleted));
     cleanup(state, &deleted, &faces);
-    log::info!(
-        "{} abgelehnte Fotos gelöscht ({}, {} MB), {} Fehler",
-        deleted.len(),
-        if to_trash { "Papierkorb" } else { "endgültig" },
-        bytes / 1_000_000,
-        failed.len()
-    );
     Ok(DeleteReport {
         deleted,
         bytes,

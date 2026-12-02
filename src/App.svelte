@@ -313,7 +313,9 @@
 {:else if archive.progress && !archive.progress.finished}
   <div class="toast archive" role="status">
     <span>
-      {t("Archiviere {done} von {total}", { done: archive.progress.done + 1, total: archive.progress.total })}{archive.progress.current ? `: ${archive.progress.current}` : ""}
+      {archive.progress.checking
+        ? t("Prüfe doppelte Dateien {done} von {total}", { done: Math.min(archive.progress.done + 1, archive.progress.total), total: archive.progress.total })
+        : t("Archiviere {done} von {total}", { done: archive.progress.done + 1, total: archive.progress.total })}{archive.progress.current ? `: ${archive.progress.current}` : ""}
     </span>
     <button class="btn quiet" onclick={() => archive.cancel()}>{t("Abbrechen")}</button>
   </div>

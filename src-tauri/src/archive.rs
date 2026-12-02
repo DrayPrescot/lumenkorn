@@ -10,17 +10,24 @@
 //! [`MIN_SAVING`], bleibt das Original. Den Tausch von Datei und Katalog
 //! übernimmt `lumenkorn_core::archive`. KI-Agenten haben keinen Zugang (kein
 //! MCP-Werkzeug).
+//!
+//! Auf Wunsch entfernt es vorher doppelte Dateien im Ordner: Von Dateien mit
+//! genau gleichem Inhalt bleibt die mit der meisten Arbeit daran
+//! (`lumenkorn_core::dedup`), die anderen gehen wie abgelehnte Fotos samt
+//! Katalogeintrag (`cull::delete_photos`); Bewertung, Markierung und
+//! Schlagworte von Hand gehen auf das bleibende Foto über.
 
 use crate::AppState;
 use crate::worker::Job;
 use lumenkorn_core::LockExt;
 use lumenkorn_core::catalog::ArchiveCandidate;
 use lumenkorn_core::formats::ImageKind;
-use lumenkorn_core::{Error, archive};
+use lumenkorn_core::{Error, archive, dedup};
 use lumenkorn_develop::archive::{self as encode, ArchiveQuality, ArchiveSource};
 use lumenkorn_develop::i18n::tr_s;
 use lumenkorn_develop::tr;
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -30,6 +37,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 const MIN_SAVING: f64 = 0.15;
 /// Kantenlänge der Vorschau, die aus dem RAW ins Archiv-DNG übernommen wird
 const PREVIEW_EDGE: u32 = 2560;
+/// So viele doppelte Dateien zeigt der Dialog einzeln
+const MAX_LISTED: usize = 200;
 
 /// Was mit einem Foto geschieht
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,19 +79,50 @@ fn todo(c: &ArchiveCandidate) -> Option<Plan> {
 pub struct ArchiveSummary {
     /// Fotos im Ordner samt Unterordnern (ohne fehlende)
     photos: usize,
-    /// Davon zu archivieren, je Art
-    raw: usize,
-    jpeg: usize,
-    other: usize,
-    /// Größe der zu archivierenden Dateien
-    bytes: u64,
+    /// Was zu archivieren ist
+    #[serde(flatten)]
+    todo: Counts,
     /// Schon archiviert, Größe davor und jetzt
     archived: usize,
     archived_before: u64,
     archived_after: u64,
     trash_supported: bool,
-    /// Geschätzte Größe der zu archivierenden Fotos danach, je Stufe
+    /// Doppelte Dateien, die wegfallen könnten (`None`: keine)
+    duplicates: Option<DuplicateSummary>,
+}
+
+/// Zu archivierende Fotos: Anzahl je Art, Größe vorher und geschätzt danach
+#[derive(Serialize, Debug, Default, PartialEq, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Counts {
+    raw: usize,
+    jpeg: usize,
+    other: usize,
+    /// Größe der zu archivierenden Dateien
+    bytes: u64,
+    /// Geschätzte Größe danach, je Stufe
     estimate: Estimate,
+}
+
+/// Doppelte Dateien im Ordner laut Katalog (gleiche Größe, gleicher schneller
+/// Hash); geprüft wird der ganze Inhalt erst beim Archivieren
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateSummary {
+    /// Dateien, die wegfielen, und ihre Größe
+    count: usize,
+    bytes: u64,
+    /// Welche geht und welche bleibt (Pfade relativ zum Ordner), höchstens
+    /// [`MAX_LISTED`]
+    files: Vec<DuplicatePair>,
+    /// Was ohne sie zu archivieren bliebe
+    remaining: Counts,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct DuplicatePair {
+    remove: String,
+    keep: String,
 }
 
 /// Größe danach je Stufe (Byte); die Felder heißen wie [`ArchiveQuality`]
@@ -136,6 +176,7 @@ fn estimate_file(plan: Plan, size: u64, dims: Option<(u64, u64)>, q: ArchiveQual
 fn summarize(candidates: &[ArchiveCandidate]) -> ArchiveSummary {
     let mut s = ArchiveSummary {
         trash_supported: crate::cull::trash_supported(),
+        todo: counts(candidates.iter()),
         ..Default::default()
     };
     for c in candidates.iter().filter(|c| !c.missing) {
@@ -144,9 +185,16 @@ fn summarize(candidates: &[ArchiveCandidate]) -> ArchiveSummary {
             s.archived += 1;
             s.archived_before += before.max(0) as u64;
             s.archived_after += c.size.max(0) as u64;
-            continue;
         }
-        let Some(plan) = plan_for(c) else {
+    }
+    s
+}
+
+/// Zu archivierende Fotos unter `candidates` zählen und schätzen
+fn counts<'a>(candidates: impl Iterator<Item = &'a ArchiveCandidate>) -> Counts {
+    let mut s = Counts::default();
+    for c in candidates {
+        let Some(plan) = todo(c) else {
             continue;
         };
         match plan {
@@ -168,10 +216,69 @@ fn summarize(candidates: &[ArchiveCandidate]) -> ArchiveSummary {
     s
 }
 
+/// Was mit den doppelten Dateien unter `c` geschähe, nach dem Katalog
+fn duplicate_plan(state: &AppState, c: &[ArchiveCandidate]) -> Result<Vec<dedup::Plan>, Error> {
+    let ids: Vec<i64> = dedup::suspects(c)
+        .into_iter()
+        .flatten()
+        .map(|i| c[i].id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let info: HashMap<i64, _> = state
+        .catalog
+        .locked()
+        .duplicate_info(&ids)?
+        .into_iter()
+        .map(|d| (d.id, d))
+        .collect();
+    Ok(dedup::plan(c, &info))
+}
+
+/// Übersicht der doppelten Dateien für den Dialog; `dir`: der Ordner
+fn summarize_duplicates(
+    dir: &str,
+    c: &[ArchiveCandidate],
+    plans: &[dedup::Plan],
+) -> Option<DuplicateSummary> {
+    let removed: HashSet<usize> = plans.iter().flat_map(|p| p.remove.clone()).collect();
+    if removed.is_empty() {
+        return None;
+    }
+    let rel = |p: &str| {
+        Path::new(p)
+            .strip_prefix(dir)
+            .map_or_else(|_| p.to_string(), |r| r.to_string_lossy().into_owned())
+    };
+    Some(DuplicateSummary {
+        count: removed.len(),
+        bytes: removed.iter().map(|&i| c[i].size.max(0) as u64).sum(),
+        files: plans
+            .iter()
+            .flat_map(|p| p.remove.iter().map(move |&r| (r, p.keep)))
+            .take(MAX_LISTED)
+            .map(|(r, k)| DuplicatePair {
+                remove: rel(&c[r].path),
+                keep: rel(&c[k].path),
+            })
+            .collect(),
+        remaining: counts(
+            c.iter()
+                .enumerate()
+                .filter(|(i, _)| !removed.contains(i))
+                .map(|(_, x)| x),
+        ),
+    })
+}
+
 #[tauri::command(async)]
 pub fn archive_summary(state: State<AppState>, path: String) -> Result<ArchiveSummary, Error> {
     let candidates = state.catalog.locked().archive_candidates(&path)?;
-    Ok(summarize(&candidates))
+    let plans = duplicate_plan(&state, &candidates)?;
+    let mut s = summarize(&candidates);
+    s.duplicates = summarize_duplicates(&path, &candidates, &plans);
+    Ok(s)
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -188,6 +295,12 @@ struct ArchiveProgress {
     /// Größe der ersetzten Fotos vorher und nachher
     before: u64,
     after: u64,
+    /// Gerade werden doppelte Dateien geprüft (vor dem Archivieren);
+    /// `done`/`total` zählen dann die geprüften Dateien
+    checking: bool,
+    /// Entfernte doppelte Dateien und ihre Größe
+    duplicates: usize,
+    duplicate_bytes: u64,
     finished: bool,
     cancelled: bool,
 }
@@ -198,14 +311,16 @@ fn claim_files(app: &AppHandle) -> Result<crate::task::Claim, Error> {
     crate::task::claim(app, |t| &t.export)
 }
 
-/// Archiviert die Fotos im Ordner `path` samt Unterordnern, im Hintergrund.
-/// Fortschritt per `archive-progress`.
+/// Archiviert die Fotos im Ordner `path` samt Unterordnern, im Hintergrund;
+/// mit `remove_duplicates` werden vorher doppelte Dateien entfernt (wohin,
+/// sagt `to_trash` wie bei den Originalen). Fortschritt per `archive-progress`.
 #[tauri::command(async)]
 pub fn archive_folder(
     app: AppHandle,
     path: String,
     quality: ArchiveQuality,
     to_trash: bool,
+    remove_duplicates: bool,
 ) -> Result<(), Error> {
     if to_trash && !crate::cull::trash_supported() {
         return Err(Error::Invalid(
@@ -216,22 +331,30 @@ pub fn archive_folder(
             .into(),
         ));
     }
-    let candidates: Vec<ArchiveCandidate> = app
+    let all = app
         .state::<AppState>()
         .catalog
         .locked()
-        .archive_candidates(&path)?
-        .into_iter()
-        .filter(|c| todo(c).is_some())
-        .collect();
+        .archive_candidates(&path)?;
+    let plans = if remove_duplicates {
+        duplicate_plan(&app.state::<AppState>(), &all)?
+    } else {
+        Vec::new()
+    };
     claim_files(&app)?
         .full_res()?
         .spawn("archive", move |app, claim| {
             let state = app.state::<AppState>();
-            let mut p = ArchiveProgress {
-                total: candidates.len(),
-                ..Default::default()
-            };
+            let mut p = ArchiveProgress::default();
+            let gone =
+                remove_duplicates_of(app, &state, &all, &plans, to_trash, claim.task(), &mut p);
+            let candidates: Vec<&ArchiveCandidate> = all
+                .iter()
+                .filter(|c| todo(c).is_some() && !gone.contains(&c.id))
+                .collect();
+            p.checking = false;
+            p.done = 0;
+            p.total = candidates.len();
             let mut changed = Vec::new();
             for (i, c) in candidates.iter().enumerate() {
                 if claim.task().cancelled() {
@@ -265,13 +388,15 @@ pub fn archive_folder(
             }
             state.worker.submit(Job::Thumbs);
             log::info!(
-                "Archiviert: {} von {} ersetzt, {} blieben, {} Fehler, {} → {} MB{}",
+                "Archiviert: {} von {} ersetzt, {} blieben, {} Fehler, {} → {} MB, {} doppelte Dateien entfernt ({} MB){}",
                 p.archived,
                 p.total,
                 p.kept,
                 p.failed.len(),
                 p.before / 1_000_000,
                 p.after / 1_000_000,
+                p.duplicates,
+                p.duplicate_bytes / 1_000_000,
                 if p.cancelled { ", abgebrochen" } else { "" }
             );
             let _ = app.emit("catalog-updated", ());
@@ -285,6 +410,91 @@ pub fn archive_folder(
             p.finished = true;
             let _ = app.emit("archive-progress", p);
         })
+}
+
+/// Doppelte Dateien entfernen, bevor archiviert wird: je Gruppe erst an den
+/// Dateien prüfen (ganzer Inhalt, wirklich verschiedene Dateien), dann
+/// Bewertung, Markierung und Schlagworte von Hand auf das bleibende Foto
+/// übertragen und die Kopien samt Katalogeintrag entfernen. Liefert die IDs
+/// der entfernten Fotos.
+fn remove_duplicates_of(
+    app: &AppHandle,
+    state: &AppState,
+    c: &[ArchiveCandidate],
+    plans: &[dedup::Plan],
+    to_trash: bool,
+    task: &crate::task::Task,
+    p: &mut ArchiveProgress,
+) -> HashSet<i64> {
+    let mut gone = HashSet::new();
+    if plans.is_empty() {
+        return gone;
+    }
+    let name = |path: &str| {
+        Path::new(path)
+            .file_name()
+            .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
+    };
+    p.checking = true;
+    p.total = plans.iter().map(|g| g.remove.len() + 1).sum();
+    for plan in plans {
+        if task.cancelled() {
+            p.cancelled = true;
+            break;
+        }
+        let keep = &c[plan.keep];
+        p.current = Some(name(&keep.path));
+        let _ = app.emit("archive-progress", p.clone());
+        // Die bleibende Datei vorn (Index 0)
+        let members: Vec<&ArchiveCandidate> = std::iter::once(keep)
+            .chain(plan.remove.iter().map(|&i| &c[i]))
+            .collect();
+        let files: Vec<(&Path, i64)> = members
+            .iter()
+            .map(|m| (Path::new(m.path.as_str()), m.size))
+            .collect();
+        let groups = dedup::identical(&files, task.cancel_flag());
+        p.done += members.len();
+        // Nur, was wirklich dasselbe ist wie die bleibende Datei
+        let Some(same) = groups.into_iter().find(|g| g.contains(&0)) else {
+            continue;
+        };
+        let copies: Vec<&ArchiveCandidate> = same
+            .into_iter()
+            .filter(|&j| j != 0)
+            .map(|j| members[j])
+            .collect();
+        let ids: Vec<i64> = copies.iter().map(|m| m.id).collect();
+        if let Err(e) = state.catalog.locked().merge_duplicates(keep.id, &ids) {
+            log::warn!("Doppelte Dateien von {}: {e}", keep.path);
+            p.failed.push(format!("{}: {e}", name(&keep.path)));
+            continue;
+        }
+        let files: Vec<(i64, String, i64)> = copies
+            .iter()
+            .map(|m| (m.id, m.path.clone(), m.size))
+            .collect();
+        match crate::cull::delete_photos(state, &files, to_trash) {
+            Ok(r) => {
+                log::info!(
+                    "{} bleibt, {} gleiche Datei(en) entfernt",
+                    keep.path,
+                    r.deleted.len()
+                );
+                p.duplicates += r.deleted.len();
+                p.duplicate_bytes += r.bytes.max(0) as u64;
+                gone.extend(r.deleted);
+                for f in r.failed {
+                    p.failed.push(format!("{}: {}", name(&f.path), f.error));
+                }
+            }
+            Err(e) => {
+                log::warn!("Doppelte Dateien von {}: {e}", keep.path);
+                p.failed.push(format!("{}: {e}", name(&keep.path)));
+            }
+        }
+    }
+    gone
 }
 
 /// Bricht das Archivieren vor dem nächsten Foto ab.
@@ -563,7 +773,13 @@ mod tests {
             missing,
         ]);
         assert_eq!(
-            (s.photos, s.raw, s.jpeg, s.other, s.bytes),
+            (
+                s.photos,
+                s.todo.raw,
+                s.todo.jpeg,
+                s.todo.other,
+                s.todo.bytes
+            ),
             (4, 1, 1, 1, 300)
         );
         assert_eq!(
@@ -599,7 +815,7 @@ mod tests {
 
         let mut big = cand("a.cr3", ImageKind::Raw, "cr3");
         (big.size, big.width, big.height) = (30_000_000, Some(6000), Some(4000));
-        let s = summarize(&[big]);
+        let s = summarize(&[big]).todo;
         assert!(s.estimate.high > s.estimate.balanced && s.estimate.balanced > s.estimate.small);
         assert!(s.estimate.high < s.bytes);
     }
@@ -611,5 +827,45 @@ mod tests {
         write_durable(&p, b"abc").unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), b"abc");
         assert!(write_durable(&tmp.path().join("fehlt").join("x.tmp"), b"abc").is_err());
+    }
+
+    /// Der Dialog zeigt, was geht und was bleibt, und zählt ohne die Kopien
+    #[test]
+    fn duplicate_summary_lists_and_recounts() {
+        let dir = Path::new("ordner");
+        // Pfade wie im Katalog: mit dem Trenner der Plattform
+        let path = |n: &str| {
+            n.split('/')
+                .fold(dir.to_path_buf(), |p, c| p.join(c))
+                .to_string_lossy()
+                .into_owned()
+        };
+        let mut a = cand(&path("a.jpg"), ImageKind::Raster, "jpg");
+        let mut b = cand(&path("sub/a.jpg"), ImageKind::Raster, "jpg");
+        let mut raw = cand(&path("x.cr3"), ImageKind::Raw, "cr3");
+        (a.id, b.id, raw.id) = (1, 2, 3);
+        let c = [a, b, raw];
+        let plans = [dedup::Plan {
+            keep: 0,
+            remove: vec![1],
+        }];
+        let s = summarize_duplicates(&dir.to_string_lossy(), &c, &plans).unwrap();
+        assert_eq!((s.count, s.bytes), (1, 100));
+        assert_eq!(
+            s.files,
+            vec![DuplicatePair {
+                remove: Path::new("sub")
+                    .join("a.jpg")
+                    .to_string_lossy()
+                    .into_owned(),
+                keep: "a.jpg".into(),
+            }]
+        );
+        assert_eq!(
+            (s.remaining.raw, s.remaining.jpeg, s.remaining.bytes),
+            (1, 1, 200)
+        );
+        assert_eq!(summarize(&c).todo.jpeg, 2);
+        assert!(summarize_duplicates("ordner", &c, &[]).is_none());
     }
 }

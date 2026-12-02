@@ -22,10 +22,10 @@ class Archive {
     this.dialog = { path, name };
   }
 
-  /** Archivieren starten (läuft im Hintergrund, Fortschritt per `archive-progress`). */
-  async start(path: string, quality: ArchiveQuality, toTrash: boolean): Promise<boolean> {
+  /** Archivieren starten, vorher auf Wunsch doppelte Dateien entfernen (läuft im Hintergrund, Fortschritt per `archive-progress`). */
+  async start(path: string, quality: ArchiveQuality, toTrash: boolean, removeDuplicates: boolean): Promise<boolean> {
     try {
-      await api.archiveFolder(path, quality, toTrash);
+      await api.archiveFolder(path, quality, toTrash, removeDuplicates);
       return true;
     } catch (e) {
       lib.notify(String(e), "error");

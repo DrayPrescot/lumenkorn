@@ -14,7 +14,13 @@
   let toTrash = $state(true);
   let busy = $state(false);
   let confirmBtn = $state<HTMLButtonElement>();
-  const left = $derived(summary ? summary.raw + summary.jpeg + summary.other : 0);
+  // Doppelte Dateien: von gleichen Dateien bleibt eine, die anderen gehen wie die Originale
+  let removeDuplicates = $state(true);
+  const dups = $derived(summary?.duplicates ?? null);
+  const removing = $derived(dups && removeDuplicates ? dups.count : 0);
+  // Was zu archivieren ist – ohne die Kopien, wenn sie wegfallen
+  const counts = $derived(summary && dups && removeDuplicates ? dups.remaining : summary);
+  const left = $derived(counts ? counts.raw + counts.jpeg + counts.other : 0);
 
   // Stärke der Kompression: gering = beste Qualität, stark = kleinste Dateien
   const QUALITIES: { value: ArchiveQuality; label: string; hint: string }[] = [
@@ -45,10 +51,10 @@
   }
 
   async function run() {
-    if (busy || !left) return;
+    if (busy || !(left || removing)) return;
     busy = true;
     try {
-      if (await archive.start(path, quality, toTrash)) onclose();
+      if (await archive.start(path, quality, toTrash, removing > 0)) onclose();
     } finally {
       busy = false;
     }
@@ -69,25 +75,25 @@
   >
     <h3>{t("„{name}“ archivieren", { name })}</h3>
 
-    {#if !summary}
+    {#if !summary || !counts}
       <p class="meta">{t("Fotos werden gezählt …")}</p>
     {:else}
       {#if left}
         <p>
           {t(left === 1 ? "{n} Foto, zusammen {size}, wird durch eine stark komprimierte Fassung ersetzt:" : "{n} Fotos, zusammen {size}, werden durch stark komprimierte Fassungen ersetzt:", {
             n: left,
-            size: bytes(summary.bytes),
+            size: bytes(counts.bytes),
           })}
         </p>
         <ul class="kinds">
-          {#if summary.raw}<li>{t("{n} RAW → verlustbehaftetes DNG", { n: summary.raw })}</li>{/if}
-          {#if summary.jpeg}<li>{t("{n} JPEG → neu komprimiert", { n: summary.jpeg })}</li>{/if}
-          {#if summary.other}<li>{t("{n} PNG, TIFF oder WebP → JPEG", { n: summary.other })}</li>{/if}
+          {#if counts.raw}<li>{t("{n} RAW → verlustbehaftetes DNG", { n: counts.raw })}</li>{/if}
+          {#if counts.jpeg}<li>{t("{n} JPEG → neu komprimiert", { n: counts.jpeg })}</li>{/if}
+          {#if counts.other}<li>{t("{n} PNG, TIFF oder WebP → JPEG", { n: counts.other })}</li>{/if}
         </ul>
         <p class="meta">
           {t("Bewertung, Schlagworte, Personen, Orte und Bearbeitung bleiben, die Bearbeitung lässt sich weiter ändern. Fotos, bei denen es sich nicht lohnt, bleiben, wie sie sind.")}
         </p>
-        {#if summary.raw}
+        {#if counts.raw}
           <p class="meta">
             {t("Archivierte RAWs haben 8 Bit je Farbe statt 12 bis 14: Belichtung und Lichter lassen sich weiter gut korrigieren, sehr dunkle Bereiche vertragen aber weniger Aufhellen.")}
           </p>
@@ -106,6 +112,30 @@
         </p>
       {/if}
 
+      {#if dups}
+        <fieldset class="dups">
+          <legend>{t("Doppelte Dateien")}</legend>
+          <label>
+            <input type="checkbox" bind:checked={removeDuplicates} />
+            <span class="option">
+              <span>{t(dups.count === 1 ? "{n} überzählige Kopie entfernen ({size})" : "{n} überzählige Kopien entfernen ({size})", { n: dups.count, size: bytes(dups.bytes) })}</span>
+              <small>{t("Von Dateien mit genau gleichem Inhalt bleibt eine, mit Bewertung, Markierung und Schlagworten aller Kopien. Die anderen verschwinden aus ihrem Ordner und aus dem Katalog.")}</small>
+            </span>
+          </label>
+          <details>
+            <summary>{t("Welche Dateien?")}</summary>
+            <ul class="dup-list">
+              {#each dups.files as f, i (i)}
+                <li><span class="gone">{f.remove}</span> <span class="keep">{t("bleibt: {path}", { path: f.keep })}</span></li>
+              {/each}
+              {#if dups.count > dups.files.length}
+                <li class="keep">{t("… und {n} weitere", { n: dups.count - dups.files.length })}</li>
+              {/if}
+            </ul>
+          </details>
+        </fieldset>
+      {/if}
+
       {#if left}
         <fieldset class="quality">
           <legend>{t("Kompression")}</legend>
@@ -113,16 +143,18 @@
             <label>
               <input type="radio" bind:group={quality} value={q.value} />
               <span class="option">
-                <span class="row"><span>{q.label}</span><span class="est">{estimateText(summary.bytes, summary.estimate[q.value])}</span></span>
+                <span class="row"><span>{q.label}</span><span class="est">{estimateText(counts.bytes, counts.estimate[q.value])}</span></span>
                 <small>{q.hint}</small>
               </span>
             </label>
           {/each}
           <small>{t("Geschätzt nach Bildgröße; je nach Kamera und Motiv kann es deutlich abweichen.")}</small>
         </fieldset>
+      {/if}
 
+      {#if left || removing}
         <fieldset class="originals">
-          <legend>{t("Originale")}</legend>
+          <legend>{left && removing ? t("Originale und Kopien") : left ? t("Originale") : t("Kopien")}</legend>
           {#if summary.trashSupported}
             <label><input type="radio" bind:group={toTrash} value={true} /> {t("In den Papierkorb verschieben")}</label>
           {/if}
@@ -131,16 +163,20 @@
         {#if toTrash}
           <p class="meta">{t("Der Platz wird erst frei, wenn der Papierkorb geleert ist. Auf Netzlaufwerken gibt es oft keinen Papierkorb.")}</p>
         {:else}
-          <p class="warn">{t("Endgültig gelöschte Originale lassen sich nicht wiederherstellen.")}</p>
+          <p class="warn">{t("Endgültig gelöschte Dateien lassen sich nicht wiederherstellen.")}</p>
         {/if}
       {/if}
     {/if}
 
     <div class="actions">
-      <button type="button" class="btn quiet" onclick={onclose} disabled={busy}>{left ? t("Abbrechen") : t("Schließen")}</button>
-      {#if left}
+      <button type="button" class="btn quiet" onclick={onclose} disabled={busy}>{left || removing ? t("Abbrechen") : t("Schließen")}</button>
+      {#if left || removing}
         <button bind:this={confirmBtn} type="submit" class="btn primary" disabled={busy || !summary}>
-          {t(left === 1 ? "{n} Foto archivieren" : "{n} Fotos archivieren", { n: left })}
+          {#if left}
+            {t(left === 1 ? "{n} Foto archivieren" : "{n} Fotos archivieren", { n: left })}
+          {:else}
+            {t(removing === 1 ? "{n} Kopie entfernen" : "{n} Kopien entfernen", { n: removing })}
+          {/if}
         </button>
       {/if}
     </div>
@@ -225,9 +261,32 @@
     color: var(--faint);
     font-size: var(--step--1);
   }
-  input[type="radio"] {
+  input[type="radio"],
+  input[type="checkbox"] {
     accent-color: var(--accent);
     margin-top: 3px;
+  }
+  .dups {
+    display: grid;
+    gap: 6px;
+  }
+  details summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: var(--step--1);
+  }
+  .dup-list {
+    margin: 6px 0 0;
+    padding: 0 0 0 20px;
+    max-height: 160px;
+    overflow: auto;
+    display: grid;
+    gap: 2px;
+    font-size: var(--step--1);
+    overflow-wrap: anywhere;
+  }
+  .keep {
+    color: var(--faint);
   }
   .warn {
     color: var(--reject);

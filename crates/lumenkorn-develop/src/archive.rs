@@ -50,6 +50,8 @@ const PREVIEW: u32 = 2560;
 const MAX_JPEG_FILE: u64 = 512 << 20;
 /// So viele Segmente hat kein echtes JPEG vor den Bilddaten
 const MAX_SEGMENTS: usize = 1024;
+/// Höchstzahl der Segmente und Scans, die hinter dem ersten SOS gelesen werden
+const MAX_SCANS: usize = 4096;
 
 /// Wie stark komprimiert wird
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -542,7 +544,7 @@ fn decode_float(buf: &[u8], info: &ArchiveInfo, max_edge: Option<usize>) -> Resu
         .collect::<Option<_>>()
         .ok_or_else(bad)?;
     if k > 1 {
-        return decode_float_shrunk(&tiles, w, h, k);
+        return decode_float_shrunk(&tiles, w, h, k, TILE_GROUP);
     }
     let mut data = vec![[0f32; 3]; w * h];
     // Je Kachelzeile ein Band; die Bänder parallel
@@ -568,31 +570,45 @@ fn decode_float(buf: &[u8], info: &ArchiveInfo, max_edge: Option<usize>) -> Resu
     })
 }
 
-/// [`decode_float`] mit Verkleinerung um `k`: je Kachelzeile die Kacheln
-/// parallel dekodieren, dann ins verkleinerte Bild mitteln
-fn decode_float_shrunk(tiles: &[&[u8]], w: usize, h: usize, k: usize) -> Result<ImageF32> {
+/// Kacheln einer Zeile, die gleichzeitig dekodiert werden (je 3 MB): Eine
+/// präparierte Datei mit riesiger Breite verlangt sonst eine ganze Zeile.
+const TILE_GROUP: usize = 16;
+
+/// [`decode_float`] mit Verkleinerung um `k`: je Kachelzeile die Kacheln in
+/// Gruppen von höchstens `group` parallel dekodieren, dann ins verkleinerte
+/// Bild mitteln
+fn decode_float_shrunk(
+    tiles: &[&[u8]],
+    w: usize,
+    h: usize,
+    k: usize,
+    group: usize,
+) -> Result<ImageF32> {
     use crate::dng::{FLOAT_TILE, decode_float_tile};
     let (tx, ty) = (w.div_ceil(FLOAT_TILE), h.div_ceil(FLOAT_TILE));
     let (ow, oh) = (w.div_ceil(k), h.div_ceil(k));
     let mut sum = vec![[0f32; 3]; ow * oh];
     let mut count = vec![0u32; ow * oh];
+    let group = group.max(1);
     for row in 0..ty {
-        let decoded: Vec<Vec<[f32; 3]>> = (0..tx)
-            .into_par_iter()
-            .map(|col| decode_float_tile(tiles[row * tx + col]))
-            .collect::<Result<_>>()?;
         let y0 = row * FLOAT_TILE;
-        for (col, px) in decoded.iter().enumerate() {
-            let x0 = col * FLOAT_TILE;
-            for y in 0..FLOAT_TILE.min(h - y0) {
-                let oy = (y0 + y) / k;
-                for x in 0..FLOAT_TILE.min(w - x0) {
-                    let i = oy * ow + (x0 + x) / k;
-                    let p = px[y * FLOAT_TILE + x];
-                    for c in 0..3 {
-                        sum[i][c] += p[c];
+        for first in (0..tx).step_by(group) {
+            let decoded: Vec<Vec<[f32; 3]>> = (first..(first + group).min(tx))
+                .into_par_iter()
+                .map(|col| decode_float_tile(tiles[row * tx + col]))
+                .collect::<Result<_>>()?;
+            for (n, px) in decoded.iter().enumerate() {
+                let x0 = (first + n) * FLOAT_TILE;
+                for y in 0..FLOAT_TILE.min(h - y0) {
+                    let oy = (y0 + y) / k;
+                    for x in 0..FLOAT_TILE.min(w - x0) {
+                        let i = oy * ow + (x0 + x) / k;
+                        let p = px[y * FLOAT_TILE + x];
+                        for c in 0..3 {
+                            sum[i][c] += p[c];
+                        }
+                        count[i] += 1;
                     }
-                    count[i] += 1;
                 }
             }
         }
@@ -708,6 +724,15 @@ pub fn raster_to_jpeg(
     quality: u8,
     meta: Option<&ExportMeta>,
 ) -> Result<Option<Vec<u8>>> {
+    // Mehrere Bilder (Animation, Seiten, Ebenen) gingen beim Umwandeln verloren
+    if has_more_images(path) {
+        return Ok(None);
+    }
+    let icc = crate::raster::icc_profile(path);
+    // Ein CMYK-Profil an RGB-Pixeln gäbe falsche Farben, Weglassen ebenso
+    if icc.as_deref().and_then(|p| p.get(16..20)) == Some(b"CMYK") {
+        return Ok(None);
+    }
     let mut img = crate::raster::open(path)?;
     if !opaque(&img) {
         return Ok(None);
@@ -722,13 +747,152 @@ pub fn raster_to_jpeg(
         .map(|s| (1, s))
         .collect();
     let gray = !img.color().has_color();
-    encode_jpeg(
-        &img,
-        gray,
-        quality,
-        crate::raster::icc_profile(path),
-        segments,
-    )
+    // Ein Profil, dessen Farbraum nicht zum JPEG passt, bleibt weg
+    let icc = icc.filter(|p| {
+        p.get(16..20)
+            .is_some_and(|s| s == if gray { b"GRAY" } else { b"RGB " })
+    });
+    encode_jpeg(&img, gray, quality, icc, segments)
+}
+
+/// Höchstzahl der Chunks und IFDs, die beim Prüfen auf mehrere Bilder gelesen werden
+const MAX_CHUNKS: usize = 256;
+
+/// Enthält die Datei mehr als das erste Bild, das `raster::open` liefert
+/// (animiertes PNG oder WebP, TIFF mit mehreren Seiten oder Photoshop-Ebenen)?
+/// Liest nur Kopf und Verzeichnisse. Nicht lesbar oder unbekannt: `false`
+/// (der Decoder meldet dann selbst, was los ist).
+fn has_more_images(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 12];
+    if f.read_exact(&mut head).is_err() {
+        return false;
+    }
+    if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        // Die Chunks beginnen hinter der Signatur
+        png_animated(&mut f, 8).unwrap_or(false)
+    } else if &head[..4] == b"RIFF" && &head[8..12] == b"WEBP" {
+        webp_animated(&mut f).unwrap_or(false)
+    } else if matches!(&head[..4], b"II*\0" | b"MM\0*") {
+        tiff_multi(&mut f, head[0] == b'I').unwrap_or(false)
+    } else {
+        // BigTIFF wird nicht ausgewertet
+        matches!(&head[..4], b"II+\0" | b"MM\0+")
+    }
+}
+
+/// `acTL` vor dem ersten `IDAT`; die Chunks beginnen bei `start`
+fn png_animated(f: &mut std::fs::File, start: u64) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    f.seek(SeekFrom::Start(start))?;
+    for _ in 0..MAX_CHUNKS {
+        let mut h = [0u8; 8];
+        f.read_exact(&mut h)?;
+        match &h[4..8] {
+            b"acTL" => return Ok(true),
+            b"IDAT" | b"IEND" => return Ok(false),
+            _ => {}
+        }
+        let len = u32::from_be_bytes([h[0], h[1], h[2], h[3]]);
+        f.seek(SeekFrom::Current(i64::from(len) + 4))?;
+    }
+    Ok(false)
+}
+
+/// `VP8X` mit Animationsflag oder `ANIM`/`ANMF`; die Chunks beginnen bei Byte 12
+fn webp_animated(f: &mut std::fs::File) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    f.seek(SeekFrom::Start(12))?;
+    for _ in 0..MAX_CHUNKS {
+        let mut h = [0u8; 8];
+        f.read_exact(&mut h)?;
+        let len = u32::from_le_bytes([h[4], h[5], h[6], h[7]]);
+        match &h[..4] {
+            b"ANIM" | b"ANMF" => return Ok(true),
+            b"VP8X" if len >= 1 => {
+                let mut flags = [0u8; 1];
+                f.read_exact(&mut flags)?;
+                if flags[0] & 0x02 != 0 {
+                    return Ok(true);
+                }
+                f.seek(SeekFrom::Current(i64::from(len) - 1 + i64::from(len & 1)))?;
+                continue;
+            }
+            // Bilddaten erreicht
+            b"VP8 " | b"VP8L" => return Ok(false),
+            _ => {}
+        }
+        f.seek(SeekFrom::Current(i64::from(len) + i64::from(len & 1)))?;
+    }
+    Ok(false)
+}
+
+/// TIFF mit mehr als einem Bild in voller Auflösung oder mit Photoshop-Ebenen
+/// (Tag 37724). Folge-IFDs mit NewSubfileType Bit 0 sind verkleinerte
+/// Vorschauen und zählen nicht. Zeigt ein IFD auf einen früheren, oder ist die
+/// Kette länger als [`MAX_CHUNKS`], gilt die Datei als unpassend.
+fn tiff_multi(f: &mut std::fs::File, le: bool) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let u16_of = |b: &[u8]| {
+        let a = [b[0], b[1]];
+        u64::from(if le {
+            u16::from_le_bytes(a)
+        } else {
+            u16::from_be_bytes(a)
+        })
+    };
+    let u32_of = |b: &[u8]| {
+        let a = [b[0], b[1], b[2], b[3]];
+        u64::from(if le {
+            u32::from_le_bytes(a)
+        } else {
+            u32::from_be_bytes(a)
+        })
+    };
+    f.seek(SeekFrom::Start(4))?;
+    let mut o = [0u8; 4];
+    f.read_exact(&mut o)?;
+    let mut next = u32_of(&o);
+    let mut seen = Vec::new();
+    let mut pages = 0;
+    while next != 0 {
+        if seen.len() >= MAX_CHUNKS || seen.contains(&next) {
+            return Ok(true);
+        }
+        seen.push(next);
+        f.seek(SeekFrom::Start(next))?;
+        let mut n = [0u8; 2];
+        f.read_exact(&mut n)?;
+        let n = u16_of(&n) as usize;
+        // Einträge (12 B) und der Zeiger aufs nächste IFD
+        let mut entries = vec![0u8; n * 12 + 4];
+        f.read_exact(&mut entries)?;
+        let mut subfile = 0;
+        for e in entries[..n * 12].chunks_exact(12) {
+            match u16_of(&e[..2]) {
+                37724 => return Ok(true),
+                // SHORT (3) oder LONG (4), ein Wert
+                254 if u32_of(&e[4..8]) == 1 => {
+                    subfile = match u16_of(&e[2..4]) {
+                        3 => u16_of(&e[8..10]),
+                        _ => u32_of(&e[8..12]),
+                    };
+                }
+                _ => {}
+            }
+        }
+        if subfile & 1 == 0 {
+            pages += 1;
+            if pages > 1 {
+                return Ok(true);
+            }
+        }
+        next = u32_of(&entries[n * 12..]);
+    }
+    Ok(false)
 }
 
 /// JPEG fürs Archiv: progressiv, optimierte Huffman-Tabellen, ab Qualität 90
@@ -803,6 +967,7 @@ fn jpeg_segments(d: &[u8]) -> Option<(Segments, u8)> {
     }
     let mut out = Vec::new();
     let mut components = None;
+    let mut sos = None;
     let mut pos = 2;
     for _ in 0..MAX_SEGMENTS {
         while d.get(pos) == Some(&0xFF) && d.get(pos + 1) == Some(&0xFF) {
@@ -831,7 +996,12 @@ fn jpeg_segments(d: &[u8]) -> Option<(Segments, u8)> {
             }
             // Verlustfrei, hierarchisch, arithmetisch
             0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => return None,
-            0xDA => break,
+            0xDA => {
+                sos = Some(pos);
+                break;
+            }
+            // Weitere Bilder und Daten, die beim Neukomprimieren verloren gingen
+            0xE1 | 0xE2 if holds_extra_image(body) => return None,
             0xE1 if body.starts_with(b"Exif\0\0")
                 || body.starts_with(b"http://ns.adobe.com/xap/1.0/\0")
                 || body.starts_with(b"http://ns.adobe.com/xmp/extension/\0") =>
@@ -844,10 +1014,95 @@ fn jpeg_segments(d: &[u8]) -> Option<(Segments, u8)> {
         }
         pos += 2 + len;
     }
+    // Hinter dem Hauptbild darf nichts stehen, was mehr ist als eine Vorschau
+    let eoi = jpeg_end(d, sos?)?;
+    if has_extra_data(&d[eoi..]) {
+        return None;
+    }
     match components? {
         c @ (1 | 3) => Some((out, c)),
         _ => None,
     }
+}
+
+/// Kennungen von Motion Photos (Video hinter dem Bild), Ultra HDR und anderen
+/// Gain-Maps in einem APP-Segment
+fn holds_extra_image(body: &[u8]) -> bool {
+    body.starts_with(b"urn:iso:std:iso:ts:21496:-1")
+        || [
+            &b"hdrgm"[..],
+            b"HDRGainMap",
+            b"hdrgainmap",
+            b"MotionPhoto",
+            b"MicroVideo",
+        ]
+        .iter()
+        .any(|n| contains(body, n))
+}
+
+/// Daten hinter dem Hauptbild, die nicht verloren gehen dürfen: Video (MP4/MOV),
+/// Samsung-Anhang, Gain-Map oder Motion-Photo-Angaben. Ein zweites JPEG ohne
+/// solche Kennungen (Kameravorschau über MPF) darf wegfallen.
+fn has_extra_data(tail: &[u8]) -> bool {
+    tail.ends_with(b"SEFT") || holds_extra_image(tail) || contains(tail, b"ftyp")
+}
+
+/// Kommt `needle` in `hay` vor? Linear: springt von Treffer des ersten Bytes
+/// zu Treffer.
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else {
+        return true;
+    };
+    let mut from = 0;
+    while let Some(i) = hay[from..].iter().position(|b| *b == first) {
+        let at = from + i + 1;
+        if hay.get(at..at + rest.len()) == Some(rest) {
+            return true;
+        }
+        from = at;
+    }
+    false
+}
+
+/// Ende des Hauptbildes (Stelle hinter EOI), ab dem ersten SOS bei `pos`.
+/// Entropiedaten enden am ersten Marker, der weder Stopfbyte (FF 00) noch
+/// Restart (FF D0-D7) ist; danach folgen bei progressiven JPEGs weitere
+/// Segmente mit Länge, bis FF D9. `None` bei abgeschnittener oder
+/// fehlerhafter Datei.
+fn jpeg_end(d: &[u8], mut pos: usize) -> Option<usize> {
+    for _ in 0..MAX_SCANS {
+        // An einem Marker
+        while d.get(pos) == Some(&0xFF) && d.get(pos + 1) == Some(&0xFF) {
+            pos += 1;
+        }
+        if d.get(pos) != Some(&0xFF) {
+            return None;
+        }
+        let marker = *d.get(pos + 1)?;
+        match marker {
+            0xD9 => return Some(pos + 2),
+            0x00 | 0x01 | 0xD0..=0xD8 => return None,
+            _ => {}
+        }
+        let len = u16::from_be_bytes([*d.get(pos + 2)?, *d.get(pos + 3)?]) as usize;
+        if len < 2 || pos + 2 + len > d.len() {
+            return None;
+        }
+        pos += 2 + len;
+        if marker != 0xDA {
+            continue;
+        }
+        // Entropiedaten bis zum nächsten echten Marker
+        loop {
+            pos += d.get(pos..)?.iter().position(|b| *b == 0xFF)?;
+            match d.get(pos + 1)? {
+                0x00 | 0xD0..=0xD7 => pos += 2,
+                0xFF => pos += 1,
+                _ => break,
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1175,5 +1430,247 @@ mod tests {
             .save(&full)
             .unwrap();
         assert!(raster_to_jpeg(&full, 1, 85, None).unwrap().is_some());
+    }
+
+    /// Kleines echtes JPEG, optional progressiv und mit einem APP-Segment
+    fn jpeg_bytes(progressive: bool, app: Option<(u8, &[u8])>) -> Vec<u8> {
+        let img = image::RgbImage::from_fn(64, 48, |x, y| {
+            image::Rgb([(x * 4) as u8, (y * 5) as u8, ((x * y) % 251) as u8])
+        });
+        let mut out = Vec::new();
+        let mut enc = jpeg_encoder::Encoder::new(&mut out, 80);
+        enc.set_progressive(progressive);
+        if let Some((nr, seg)) = app {
+            enc.add_app_segment(nr, seg.to_vec()).unwrap();
+        }
+        enc.encode(img.as_raw(), 64, 48, jpeg_encoder::ColorType::Rgb)
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn jpegs_with_more_than_the_main_image_are_left_alone() {
+        let plain = jpeg_bytes(false, None);
+        assert!(jpeg_segments(&plain).is_some());
+        // Progressiv: mehrere Scans
+        let prog = jpeg_bytes(true, None);
+        assert!(prog.windows(2).filter(|w| *w == [0xFF, 0xDA]).count() > 1);
+        assert!(jpeg_segments(&prog).is_some());
+        let with = |base: &[u8], tail: &[u8]| {
+            let mut d = base.to_vec();
+            d.extend_from_slice(tail);
+            jpeg_segments(&d)
+        };
+        // Zweites JPEG ohne Kennung (Kameravorschau): darf wegfallen
+        assert!(with(&plain, &plain).is_some());
+        assert!(with(&prog, &prog).is_some());
+        // Video hinter dem Bild
+        assert!(with(&plain, b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom").is_none());
+        assert!(with(&prog, b"\0\0\0\x18ftypqt  ").is_none());
+        // Samsung-Anhang
+        assert!(with(&plain, b"\0\0\0\0\0\0\0\0SEFT").is_none());
+        // Abgeschnitten, ohne EOI
+        assert!(jpeg_segments(&plain[..plain.len() - 2]).is_none());
+        assert!(jpeg_segments(&plain[..plain.len() / 2]).is_none());
+        assert!(jpeg_segments(&prog[..prog.len() - 2]).is_none());
+        // Kennungen in den Segmenten vor dem Bild
+        let xmp = |text: &str| {
+            let mut seg = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+            seg.extend_from_slice(text.as_bytes());
+            jpeg_segments(&jpeg_bytes(false, Some((1, &seg))))
+        };
+        assert!(xmp("<x:xmpmeta xmlns:dc='a'/>").is_some());
+        assert!(xmp("<rdf hdrgm:Version='1.0'/>").is_none());
+        assert!(xmp("<rdf GCamera:MotionPhoto='1'/>").is_none());
+        assert!(xmp("<rdf GCamera:MicroVideo='1'/>").is_none());
+        assert!(xmp("<rdf apple:HDRGainMap='1'/>").is_none());
+        assert!(
+            jpeg_segments(&jpeg_bytes(
+                true,
+                Some((2, b"urn:iso:std:iso:ts:21496:-1\0x"))
+            ))
+            .is_none()
+        );
+        // Und über die Datei
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("m.jpg");
+        let mut d = plain.clone();
+        d.extend_from_slice(b"\0\0\0\x18ftypmp42");
+        std::fs::write(&p, d).unwrap();
+        assert!(recompress_jpeg(&p, 85).unwrap().is_none());
+        std::fs::write(&p, &plain).unwrap();
+        assert!(recompress_jpeg(&p, 85).unwrap().is_some());
+    }
+
+    fn write_png(path: &Path, frames: u32) {
+        let file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+        let mut enc = png::Encoder::new(file, 8, 8);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        if frames > 1 {
+            enc.set_animated(frames, 0).unwrap();
+        }
+        let mut w = enc.write_header().unwrap();
+        for _ in 0..frames {
+            w.write_image_data(&[90u8; 8 * 8 * 3]).unwrap();
+        }
+        w.finish().unwrap();
+    }
+
+    /// TIFF mit `pages` RGB-Bildern; `extra` ergänzt Tags je Seite (Nummer, Seite)
+    fn write_tiff(
+        path: &Path,
+        pages: usize,
+        extra: impl Fn(
+            &mut tiff::encoder::DirectoryEncoder<
+                '_,
+                std::io::BufWriter<std::fs::File>,
+                tiff::encoder::TiffKindStandard,
+            >,
+            usize,
+        ),
+    ) {
+        use tiff::encoder::{TiffEncoder, colortype::RGB8};
+        let file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+        let mut enc = TiffEncoder::new(file).unwrap();
+        for page in 0..pages {
+            let mut img = enc.new_image::<RGB8>(8, 8).unwrap();
+            extra(img.encoder(), page);
+            img.write_data(&[120u8; 8 * 8 * 3]).unwrap();
+        }
+    }
+
+    fn icc_with_space(space: &[u8; 4]) -> Vec<u8> {
+        let mut p = vec![0u8; 128];
+        p[16..20].copy_from_slice(space);
+        p
+    }
+
+    #[test]
+    fn rasters_with_more_images_are_left_alone() {
+        use tiff::tags::Tag;
+        let dir = tempfile::tempdir().unwrap();
+        let to_jpeg = |p: &Path| raster_to_jpeg(p, 1, 85, None).unwrap();
+        // PNG
+        let png = dir.path().join("still.png");
+        write_png(&png, 1);
+        assert!(to_jpeg(&png).is_some());
+        let apng = dir.path().join("anim.png");
+        write_png(&apng, 2);
+        assert!(has_more_images(&apng));
+        assert!(to_jpeg(&apng).is_none());
+        // WebP: nur Kopf, Bilddaten werden nie erreicht
+        let webp = |flags: u8, chunk: &[u8; 4]| {
+            let mut d = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0".to_vec();
+            d.push(flags);
+            d.extend([0u8; 9]);
+            d.extend_from_slice(chunk);
+            d.extend([4, 0, 0, 0, 0, 0, 0, 0]);
+            let p = dir.path().join(format!("w{flags}.webp"));
+            std::fs::write(&p, d).unwrap();
+            p
+        };
+        assert!(has_more_images(&webp(0x02, b"VP8L")));
+        assert!(has_more_images(&webp(0x00, b"ANMF")));
+        assert!(!has_more_images(&webp(0x10, b"VP8L")));
+        // TIFF
+        let one = dir.path().join("one.tif");
+        write_tiff(&one, 1, |_, _| {});
+        assert!(!has_more_images(&one));
+        assert!(to_jpeg(&one).is_some());
+        let two = dir.path().join("two.tif");
+        write_tiff(&two, 2, |_, _| {});
+        assert!(has_more_images(&two));
+        assert!(to_jpeg(&two).is_none());
+        // Verkleinerte Vorschau als zweites Bild zählt nicht als Seite
+        let thumb = dir.path().join("thumb.tif");
+        write_tiff(&thumb, 2, |d, page| {
+            if page == 1 {
+                d.write_tag(Tag::NewSubfileType, 1u32).unwrap();
+            }
+        });
+        assert!(!has_more_images(&thumb));
+        // Photoshop-Ebenen
+        let layers = dir.path().join("layers.tif");
+        write_tiff(&layers, 1, |d, _| {
+            d.write_tag(Tag::Unknown(37724), &[1u8, 2, 3, 4][..])
+                .unwrap();
+        });
+        assert!(has_more_images(&layers));
+        assert!(to_jpeg(&layers).is_none());
+        // IFD-Kette im Kreis: kein Dauerlauf, Datei unpassend
+        let looped = dir.path().join("loop.tif");
+        std::fs::write(&looped, b"II*\0\x08\0\0\0\0\0\x08\0\0\0").unwrap();
+        assert!(has_more_images(&looped));
+        // Abgeschnitten: unauffällig, der Decoder meldet den Fehler
+        let cut = dir.path().join("cut.tif");
+        std::fs::write(&cut, b"II*\0\x08\0\0\0\xff").unwrap();
+        assert!(!has_more_images(&cut));
+    }
+
+    #[test]
+    fn color_profile_must_match_the_jpeg() {
+        let dir = tempfile::tempdir().unwrap();
+        let with_profile = |name: &str, color: png::ColorType, space: &[u8; 4]| {
+            let p = dir.path().join(name);
+            let mut info = png::Info::with_size(8, 8);
+            info.color_type = color;
+            info.bit_depth = png::BitDepth::Eight;
+            info.icc_profile = Some(std::borrow::Cow::Owned(icc_with_space(space)));
+            let file = std::io::BufWriter::new(std::fs::File::create(&p).unwrap());
+            let mut w = png::Encoder::with_info(file, info)
+                .unwrap()
+                .write_header()
+                .unwrap();
+            let n = if color == png::ColorType::Rgb { 3 } else { 1 };
+            w.write_image_data(&vec![90u8; 8 * 8 * n]).unwrap();
+            w.finish().unwrap();
+            p
+        };
+        let has_icc = |jpg: &[u8]| jpg.windows(12).any(|w| w == b"ICC_PROFILE\0");
+        let convert = |p: &Path| raster_to_jpeg(p, 1, 85, None).unwrap();
+        use png::ColorType::{Grayscale, Rgb};
+        let p = with_profile("rgb.png", Rgb, b"RGB ");
+        assert!(crate::raster::icc_profile(&p).is_some());
+        assert!(has_icc(&convert(&p).unwrap()), "passendes Profil bleibt");
+        let p = with_profile("gray.png", Grayscale, b"GRAY");
+        assert!(has_icc(&convert(&p).unwrap()));
+        // CMYK-Profil: Datei bleibt
+        assert!(convert(&with_profile("cmyk.png", Rgb, b"CMYK")).is_none());
+        assert!(convert(&with_profile("cmyk_g.png", Grayscale, b"CMYK")).is_none());
+        // Sonst Profil weglassen
+        let jpg = convert(&with_profile("rgb_gray.png", Rgb, b"GRAY")).unwrap();
+        assert!(!has_icc(&jpg), "Graustufenprofil an RGB fällt weg");
+        let jpg = convert(&with_profile("gray_rgb.png", Grayscale, b"RGB ")).unwrap();
+        assert!(!has_icc(&jpg), "RGB-Profil an Graustufen fällt weg");
+        let jpg = convert(&with_profile("lab.png", Rgb, b"Lab ")).unwrap();
+        assert!(!has_icc(&jpg));
+    }
+
+    /// Gruppenweises Dekodieren gibt dasselbe wie alle Kacheln einer Zeile
+    #[test]
+    fn shrunk_float_decoding_does_not_depend_on_the_group_size() {
+        use crate::dng::{FLOAT_TILE, encode_float_tile};
+        let (w, h) = (5 * FLOAT_TILE - 100, FLOAT_TILE + 40);
+        let (tx, ty) = (w.div_ceil(FLOAT_TILE), h.div_ceil(FLOAT_TILE));
+        let tiles: Vec<Vec<u8>> = (0..tx * ty)
+            .map(|n| {
+                let px: Vec<[f32; 3]> = (0..FLOAT_TILE * FLOAT_TILE)
+                    .map(|i| {
+                        let v = ((i * 7 + n * 131) % 1000) as f32 / 250.0;
+                        [v, v * 0.5, 4.0 - v]
+                    })
+                    .collect();
+                encode_float_tile(&px).unwrap()
+            })
+            .collect();
+        let refs: Vec<&[u8]> = tiles.iter().map(|t| t.as_slice()).collect();
+        let all = decode_float_shrunk(&refs, w, h, 4, tx).unwrap();
+        for group in [1, 2, 3, TILE_GROUP] {
+            let g = decode_float_shrunk(&refs, w, h, 4, group).unwrap();
+            assert_eq!((g.width, g.height), (all.width, all.height));
+            assert_eq!(g.data, all.data, "Gruppe {group}");
+        }
+        assert_eq!(all.width, w.div_ceil(4));
     }
 }

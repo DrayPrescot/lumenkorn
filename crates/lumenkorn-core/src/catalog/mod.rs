@@ -18,6 +18,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod ai;
 mod archive;
 pub use archive::{ArchiveCandidate, ArchiveSwap, PendingArchive};
+mod duplicates;
+pub use duplicates::DuplicateInfo;
 mod edits;
 mod images;
 mod migrations;

@@ -939,22 +939,38 @@ export interface SuperresPlan {
 /** Wie stark beim Archivieren komprimiert wird */
 export type ArchiveQuality = "high" | "balanced" | "small";
 
-/** Vor dem Archivieren: was im Ordner (samt Unterordnern) liegt */
-export interface ArchiveSummary {
-  photos: number;
-  /** Noch zu archivieren, je Art (RAW enthält lineare EXR) */
+/** Noch zu archivierende Fotos: Anzahl je Art, Größe vorher und geschätzt danach */
+export interface ArchiveCounts {
+  /** Je Art (RAW enthält lineare EXR) */
   raw: number;
   jpeg: number;
   other: number;
   /** Größe der noch zu archivierenden Dateien */
   bytes: number;
+  /** Geschätzte Größe danach, je Stufe */
+  estimate: Record<ArchiveQuality, number>;
+}
+
+/** Vor dem Archivieren: was im Ordner (samt Unterordnern) liegt */
+export interface ArchiveSummary extends ArchiveCounts {
+  photos: number;
   /** Schon archiviert, Größe davor und jetzt */
   archived: number;
   archivedBefore: number;
   archivedAfter: number;
   trashSupported: boolean;
-  /** Geschätzte Größe der noch zu archivierenden Fotos danach, je Stufe */
-  estimate: Record<ArchiveQuality, number>;
+  /** Doppelte Dateien laut Katalog (der ganze Inhalt wird erst beim Archivieren geprüft); `null`: keine */
+  duplicates: ArchiveDuplicates | null;
+}
+
+export interface ArchiveDuplicates {
+  /** Dateien, die wegfielen, und ihre Größe */
+  count: number;
+  bytes: number;
+  /** Welche geht und welche bleibt, Pfade relativ zum Ordner (höchstens 200) */
+  files: { remove: string; keep: string }[];
+  /** Was ohne sie zu archivieren bliebe */
+  remaining: ArchiveCounts;
 }
 
 export interface ArchiveProgress {
@@ -969,6 +985,11 @@ export interface ArchiveProgress {
   /** Größe der ersetzten Fotos vorher und nachher */
   before: number;
   after: number;
+  /** Gerade werden doppelte Dateien geprüft; `done`/`total` zählen dann Dateien */
+  checking: boolean;
+  /** Entfernte doppelte Dateien und ihre Größe */
+  duplicates: number;
+  duplicateBytes: number;
   finished: boolean;
   cancelled: boolean;
 }
@@ -1200,8 +1221,8 @@ export const api = {
   deleteOriginals: (ids: number[], toTrash: boolean) => call<DeleteOriginalsReport>("delete_originals", { ids, toTrash }),
   archiveSummary: (path: string) => call<ArchiveSummary>("archive_summary", { path }),
   /** Läuft im Hintergrund, Fortschritt per `archive-progress` */
-  archiveFolder: (path: string, quality: ArchiveQuality, toTrash: boolean) =>
-    call<void>("archive_folder", { path, quality, toTrash }),
+  archiveFolder: (path: string, quality: ArchiveQuality, toTrash: boolean, removeDuplicates: boolean) =>
+    call<void>("archive_folder", { path, quality, toTrash, removeDuplicates }),
   archiveCancel: () => call<void>("archive_cancel"),
   /** Läuft im Hintergrund, Fortschritt per `superres-progress` */
   superresPlan: (ids: number[]) => call<SuperresPlan[]>("superres_plan", { ids }),
