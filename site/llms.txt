@@ -31,7 +31,8 @@ catalog and never changes the original files. Interface in English and German.
   (H.264, H.265, AV1 or VP9).
 - HDR, panorama and focus stacking.
 - Archive folders: replaces photos with strongly compressed versions (RAW to lossy DNG that stays
-  editable, JPEG recompressed); each file is verified before the original is removed.
+  editable, JPEG recompressed); each file is verified before the original is removed. Optionally
+  removes byte-identical duplicate files first, keeping the copy with the most work on it.
 - Nextcloud (optional): upload a project's exports or originals to the user's own Nextcloud and share them
   as a link (password, expiry date); later uploads only send new and changed files.
 - Built-in MCP server so AI agents can operate the app (off by default, local only).
