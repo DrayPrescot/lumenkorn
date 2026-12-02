@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
@@ -24,5 +25,9 @@ export default defineConfig({
     target: "es2022",
     outDir: "dist",
     emptyOutDir: true,
+  },
+  // Tests erwarten deutsche Texte: Sprache fest, nicht die des Rechners (siehe src/test-setup.ts)
+  test: {
+    setupFiles: ["src/test-setup.ts"],
   },
 });
