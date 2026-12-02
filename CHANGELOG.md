@@ -6,6 +6,34 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.16] – 2026-12-02
+
+### Added
+- Archiving a folder can remove duplicate files first. Of files with exactly the same content, one
+  stays (the one with an edit, rating or keywords, otherwise the one with the plain name) and takes
+  over the highest rating, the flag and the manual keywords of its copies; the copies go to the
+  trash (or are deleted, like the originals) and leave the catalog. Files are compared byte by
+  byte right before removal, and hard links or other paths to the same file never count as copies.
+  The dialog shows how many copies there are, how much space they take and which file stays; the
+  option can be switched off, and a folder that is already archived can be cleaned up on its own.
+
+### Fixed
+- Super resolution now runs on the graphics card when the GPU is switched on for AI (about ten
+  times faster per tile on a Radeon RX 7900 XTX). The model used an operation the WebGPU runtime
+  does not support, so it always ran on the processor. An installed model is converted once on
+  first use, without downloading it again.
+- Archiving no longer loses data in some files; these now stay as they are: animated PNG and WebP
+  (only the first frame was kept), TIFFs with several pages or Photoshop layers (only the first
+  page or the flattened image was kept), PNG and TIFF with a CMYK color profile (wrong colors), and
+  JPEGs with more than the main image, such as motion photos with their video or Ultra HDR and
+  other gain maps. A color profile that does not fit the new JPEG is left out.
+- Reading an enlarged super resolution DNG at a reduced size decodes at most 16 tiles at a time
+  instead of a whole row, so a crafted file can no longer request more than a gigabyte.
+
+### Changed
+- The super resolution entry in the context menu no longer has a description line, like the
+  other entries.
+
 ## [1.2.15] – 2026-11-28
 
 ### Changed

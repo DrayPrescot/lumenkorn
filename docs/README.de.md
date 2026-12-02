@@ -407,7 +407,16 @@ Außerdem:
   danach weniger Aufhellen. Jede neue Datei wird geprüft, bevor sie das Original ersetzt; was nicht
   mindestens 15 % kleiner wird, bleibt, wie es ist. Die Originale kommen in den Papierkorb oder
   werden endgültig gelöscht. Drei Stufen der Kompression (gering, mittel, stark) stehen zur Wahl;
-  der Dialog schätzt für jede aus der Bildgröße, wie groß die Fotos danach sind.
+  der Dialog schätzt für jede aus der Bildgröße, wie groß die Fotos danach sind. Animierte PNG und
+  WebP, TIFFs mit mehreren Seiten oder Photoshop-Ebenen, CMYK-Dateien und JPEGs mit mehr als einem
+  Bild darin (Motion Photos, Ultra-HDR-Gain-Maps) bleiben, wie sie sind.
+  Auf Wunsch entfernt das Archivieren vorher doppelte Dateien im Ordner: Von Dateien mit genau
+  gleichem Inhalt bleibt eine (die mit Bearbeitung, Bewertung oder Schlagworten, sonst die mit dem
+  schlichteren Namen), und sie übernimmt die höchste Bewertung, die Markierung und die
+  Schlagworte von Hand der Kopien. Die Kopien verschwinden aus ihrem Ordner und aus dem Katalog und
+  kommen wie die Originale in den Papierkorb. Verglichen wird Byte für Byte; harte Links und andere
+  Pfade zur selben Datei gelten nie als Kopie. Der Dialog zeigt, welche Datei geht und welche
+  bleibt.
 
 ## Masken (lokale Anpassungen)
 
@@ -509,6 +518,8 @@ Im Kontextmenü eines Fotos unter **Super-Auflösung …**, wie „Verbessern �
 Lightroom. Das Foto wird auf doppelte Breite und Höhe vergrößert und als neue, verlustfreie
 DNG-Datei `Name-SR.dng` (16-Bit-Gleitkomma) neben das Original gelegt, das unverändert bleibt.
 
+- Gerechnet wird auf der Grafikkarte, wenn die GPU für die KI eingeschaltet ist (WebGPU), sonst
+  auf dem Prozessor.
 - Das neue Foto übernimmt Bearbeitung, KI-Masken, Bewertung, Schlagworte, Metadaten und Ort.
   Rauschreduzierung, Reparaturen und Objektivkorrektur sind in die neue Datei eingerechnet, alles
   danach (Weißabgleich, Belichtung, Masken, Zuschnitt …) bleibt einstellbar: Das Modell rechnet auf

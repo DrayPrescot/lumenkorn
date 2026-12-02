@@ -212,7 +212,8 @@ the catalog before you let Lumenkorn loose on your whole collection.
   [2xNomosUni Compact](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) by Philip Hofmann
   ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and saves the result as a
   new lossless DNG (`Name-SR.dng`, 16-bit floating point) next to the original, which stays
-  unchanged. The new photo takes over the edit, AI masks, rating, keywords, metadata and place.
+  unchanged. It runs on the graphics card when the GPU is switched on for AI (WebGPU), otherwise on
+  the processor. The new photo takes over the edit, AI masks, rating, keywords, metadata and place.
   Noise reduction, repairs and lens correction are built into the new file; everything after them
   (white balance, exposure, masks, crop …) stays adjustable, because the model works on the linear
   image before those steps. If the photo is cropped, only the crop (with a small margin) is
@@ -257,6 +258,14 @@ the catalog before you let Lumenkorn loose on your whole collection.
   replaces the original, and files that would not get at least 15 % smaller stay as they are.
   Originals go to the trash or are deleted for good. Three compression levels (low, medium,
   strong); the dialog estimates the size after archiving for each, from the image size.
+  Animated PNG and WebP, TIFFs with several pages or Photoshop layers, CMYK files and JPEGs with
+  more than one image inside (motion photos, Ultra HDR gain maps) stay as they are.
+  Optionally, duplicate files in the folder are removed first: of files with exactly the same
+  content, one stays (the one with an edit, rating or keywords, otherwise the one with the plain
+  name), and it takes over the highest rating, the flag and the manual keywords of the copies. The
+  copies leave their folder and the catalog and go to the trash like the originals. Files are
+  compared byte by byte; hard links and other paths to the same file never count as copies. The
+  dialog lists which file goes and which stays.
 
 ### Auto in your style
 Auto learns from your edits how you differ from its suggestions and adapts step by step,
