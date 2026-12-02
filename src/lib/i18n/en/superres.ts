@@ -3,7 +3,6 @@ export default {
   "Super-Auflösung": "Super resolution",
   "Super-Auflösung …": "Super resolution…",
   "Super-Auflösung … ({n} Fotos)": "Super resolution… ({n} photos)",
-  "doppelte Kantenlänge als neue DNG": "twice the width and height as a new DNG",
   "Super-Auflösung {done} von {total}": "Super resolution {done} of {total}",
   "Installiert: im Kontextmenü eines Fotos unter „Super-Auflösung …“.": "Installed: in a photo's context menu under “Super resolution…”.",
   "Vergrößert Fotos auf doppelte Breite und Höhe, als neue DNG-Datei neben dem Original. Lumenkorn lädt die Gewichte von 2xNomosUni Compact (Philip Hofmann, CC BY 4.0, etwa": "Enlarges photos to twice their width and height, as a new DNG file next to the original. Lumenkorn downloads the weights of 2xNomosUni Compact (Philip Hofmann, CC BY 4.0, about",

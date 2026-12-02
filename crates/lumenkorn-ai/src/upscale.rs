@@ -6,12 +6,16 @@
 //!   Schlussfaltung auf 3·s² Kanäle, Pixel-Shuffle (`DepthToSpace`), dazu das
 //!   auf nächste Nachbarn vergrößerte Eingangsbild. Dieses Vergrößern steckt als
 //!   1×1-Faltung vor dem Pixel-Shuffle (beides linear): Der Graph braucht nur
-//!   Conv, PRelu, Add und DepthToSpace.
+//!   Conv, Relu, Sub, Mul, Add und DepthToSpace.
+//! - PReLU steht nicht als `PRelu` im Graphen: Das kann die WebGPU-Laufzeit
+//!   nicht, und das ganze Modell lief deshalb auf der CPU (1.2.14/1.2.15).
+//!   Modelle aus diesen Fassungen baut [`rebuild_onnx`] aus ihren eigenen
+//!   Gewichten neu.
 //! - Kacheln, Kodierung und Rückprojektion: `lumenkorn_develop::superres`.
 
 use crate::accel::Model;
 use crate::error::{Error, Result};
-use crate::onnx_writer::{Attr, Graph, Initializer, Io, Node};
+use crate::onnx_writer::{Attr, Dim, Graph, Initializer, Io, Node};
 use lumenkorn_develop::tr;
 use ort::value::Tensor;
 use std::collections::HashMap;
@@ -94,10 +98,139 @@ fn read_safetensors(b: &[u8]) -> Result<HashMap<String, Weight>> {
     Ok(out)
 }
 
+/// Größte Modelldatei, aus der [`rebuild_onnx`] liest (echte: 2,4 MB)
+const MAX_ONNX: usize = 64 << 20;
+
+/// Ein Feld einer Protobuf-Nachricht: Zahl (varint) oder Bytes
+enum Field<'a> {
+    Int(u64),
+    Bytes(&'a [u8]),
+}
+
+fn varint(b: &mut &[u8]) -> Option<u64> {
+    let mut v = 0u64;
+    for i in 0..10 {
+        let (&byte, rest) = b.split_first()?;
+        *b = rest;
+        v |= u64::from(byte & 0x7f) << (7 * i);
+        if byte & 0x80 == 0 {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// Die Felder einer Protobuf-Nachricht der Reihe nach (Nummer, Wert). Jede
+/// Länge wird gegen den Rest geprüft; nach einem Fehler ist Schluss.
+fn fields(mut b: &[u8]) -> impl Iterator<Item = Result<(u64, Field<'_>)>> {
+    std::iter::from_fn(move || {
+        if b.is_empty() {
+            return None;
+        }
+        let mut next = || -> Option<(u64, Field<'_>)> {
+            let key = varint(&mut b)?;
+            let value = match key & 7 {
+                0 => Field::Int(varint(&mut b)?),
+                wire @ (1 | 2 | 5) => {
+                    let n = match wire {
+                        1 => 8,
+                        5 => 4,
+                        _ => usize::try_from(varint(&mut b)?).ok()?,
+                    };
+                    let (v, rest) = b.split_at_checked(n)?;
+                    b = rest;
+                    Field::Bytes(v)
+                }
+                _ => return None,
+            };
+            Some((key >> 3, value))
+        };
+        let field = next();
+        Some(field.ok_or_else(|| {
+            b = &[];
+            format_err("ONNX")
+        }))
+    })
+}
+
+/// `body.<Zahl>.weight` oder `body.<Zahl>.bias`
+fn is_weight(name: &str) -> bool {
+    name.strip_prefix("body.")
+        .and_then(|r| {
+            r.strip_suffix(".weight")
+                .or_else(|| r.strip_suffix(".bias"))
+        })
+        .is_some_and(|i| !i.is_empty() && i.bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// Liest die Gewichte (`body.*`) aus einem Modell, das [`build_compact_onnx`]
+/// gebaut hat – auch aus einer älteren Fassung des Graphen. Feldnummern wie in
+/// `onnx_writer` (ModelProto 7 = Graph, GraphProto 5 = Initializer,
+/// TensorProto 1 = Form, 2 = Typ, 8 = Name, 9 = Rohdaten).
+fn read_onnx_weights(b: &[u8]) -> Result<HashMap<String, Weight>> {
+    if b.len() > MAX_ONNX {
+        return Err(format_err("ONNX"));
+    }
+    let mut out = HashMap::new();
+    for f in fields(b) {
+        let (7, Field::Bytes(graph)) = f? else {
+            continue;
+        };
+        for f in fields(graph) {
+            let (5, Field::Bytes(tensor)) = f? else {
+                continue;
+            };
+            let (mut name, mut dims, mut ty, mut raw) = (None, Vec::new(), 0, None);
+            for f in fields(tensor) {
+                match f? {
+                    (1, Field::Int(d)) if dims.len() < 8 => {
+                        dims.push(usize::try_from(d).map_err(|_| format_err("ONNX"))?)
+                    }
+                    (1, _) => return Err(format_err("ONNX")),
+                    (2, Field::Int(t)) => ty = t,
+                    (8, Field::Bytes(n)) => name = Some(String::from_utf8_lossy(n).into_owned()),
+                    (9, Field::Bytes(r)) => raw = Some(r),
+                    _ => {}
+                }
+            }
+            let Some(name) = name.filter(|n| is_weight(n)) else {
+                continue;
+            };
+            // Nur FLOAT mit Rohdaten, wie `onnx_writer` sie schreibt
+            let (1, Some(raw)) = (ty, raw) else {
+                return Err(format_err(&name));
+            };
+            // PReLU-Steigungen stehen als [C,1,1] im Graphen, in den Gewichten als [C]
+            if let [c, 1, 1] = dims[..] {
+                dims = vec![c];
+            }
+            dims.iter()
+                .try_fold(1usize, |a, d| a.checked_mul(*d))
+                .filter(|c| *c <= MAX_TENSOR && c * 4 == raw.len())
+                .ok_or_else(|| format_err(&name))?;
+            let data = raw
+                .chunks_exact(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect();
+            out.insert(name, Weight { shape: dims, data });
+        }
+    }
+    Ok(out)
+}
+
 /// Baut das Netz als ONNX. Eingang `image` [1,3,H,W] (sRGB 0…1), Ausgang
 /// `upscaled` [1,3,sH,sW]. Liefert das Modell und den Faktor `s`.
 pub fn build_compact_onnx(safetensors: &[u8]) -> Result<(Vec<u8>, usize)> {
-    let sd = read_safetensors(safetensors)?;
+    build_graph(read_safetensors(safetensors)?)
+}
+
+/// Baut ein früher gebautes Modell (z. B. mit `PRelu` aus 1.2.14/1.2.15) aus
+/// seinen eigenen Gewichten neu, wie [`build_compact_onnx`] es heute baut.
+pub fn rebuild_onnx(onnx: &[u8]) -> Result<(Vec<u8>, usize)> {
+    build_graph(read_onnx_weights(onnx)?)
+}
+
+fn build_graph(sd: HashMap<String, Weight>) -> Result<(Vec<u8>, usize)> {
     let mut g = Graph {
         nodes: vec![],
         initializers: vec![],
@@ -151,21 +284,31 @@ pub fn build_compact_onnx(safetensors: &[u8]) -> Result<(Vec<u8>, usize)> {
                 x = o;
                 last_out = out_ch;
             }
-            // PReLU je Kanal: Steigung als [C,1,1] zum Verrechnen mit [N,C,H,W]
+            // PReLU je Kanal als Relu(x) + a·(x − Relu(x)). Das ist genau
+            // PReLU (x − Relu(x) ist exakt min(x, 0)), aber ohne `PRelu`, das
+            // die WebGPU-Laufzeit nicht kann. Steigung als [C,1,1] zum
+            // Verrechnen mit [N,C,H,W].
             1 => {
                 let c = w.shape[0];
-                let o = format!("prelu{i}");
                 g.initializers.push(Initializer {
                     name: key.clone(),
                     dims: vec![c as i64, 1, 1],
                     data: w.data.clone(),
                 });
-                g.nodes.push(Node {
-                    op: "PRelu",
-                    inputs: vec![x, key],
-                    output: o.clone(),
-                    attrs: vec![],
-                });
+                let [pos, neg, leak, o] =
+                    ["relu", "neg", "leak", "prelu"].map(|s| format!("{s}{i}"));
+                let mut op = |op, inputs: &[&str], output: &str| {
+                    g.nodes.push(Node {
+                        op,
+                        inputs: inputs.iter().map(|s| s.to_string()).collect(),
+                        output: output.to_string(),
+                        attrs: vec![],
+                    })
+                };
+                op("Relu", &[&x], &pos);
+                op("Sub", &[&x, &pos], &neg);
+                op("Mul", &[&neg, &key], &leak);
+                op("Add", &[&pos, &leak], &o);
                 x = o;
             }
             _ => return Err(format_err(&key)),
@@ -215,11 +358,24 @@ pub fn build_compact_onnx(safetensors: &[u8]) -> Result<(Vec<u8>, usize)> {
     });
     g.inputs = vec![Io {
         name: "image".into(),
-        dims: vec![Some(1), Some(3), None, None],
+        dims: vec![
+            Dim::Fixed(1),
+            Dim::Fixed(3),
+            Dim::Named("h"),
+            Dim::Named("w"),
+        ],
     }];
     g.outputs = vec![Io {
+        // Eigene Namen: Die Ausgabe ist größer als die Eingabe. Mit denselben
+        // Namen wie dort scheiterte die WebGPU-Laufzeit beim Wiederverwenden
+        // des Puffers („Shape mismatch attempting to re-use buffer“).
         name: "upscaled".into(),
-        dims: vec![Some(1), Some(3), None, None],
+        dims: vec![
+            Dim::Fixed(1),
+            Dim::Fixed(3),
+            Dim::Named("h2"),
+            Dim::Named("w2"),
+        ],
     }];
     Ok((crate::onnx_writer::encode(&g), scale))
 }
@@ -425,11 +581,67 @@ pub(crate) mod tests {
         assert!((mean_in - mean_out).abs() < 0.03, "{mean_in} {mean_out}");
     }
 
+    /// Ein Modell wie aus 1.2.14/1.2.15: Gewichte mit PReLU-Steigungen als
+    /// [C,1,1] neben einem `PRelu`-Knoten (die Knoten liest `rebuild_onnx` nicht)
+    pub(crate) fn old_model(weights: &[(&str, Vec<usize>, Vec<f32>)]) -> Vec<u8> {
+        let initializers = weights
+            .iter()
+            .map(|(name, shape, data)| Initializer {
+                name: name.to_string(),
+                dims: match shape[..] {
+                    [c] if name.ends_with(".weight") => vec![c as i64, 1, 1],
+                    _ => shape.iter().map(|d| *d as i64).collect(),
+                },
+                data: data.clone(),
+            })
+            .chain([Initializer {
+                name: "nearest".into(),
+                dims: vec![12, 3, 1, 1],
+                data: vec![0.0; 36],
+            }])
+            .collect();
+        crate::onnx_writer::encode(&Graph {
+            nodes: vec![Node {
+                op: "PRelu",
+                inputs: vec!["conv0".into(), "body.1.weight".into()],
+                output: "prelu1".into(),
+                attrs: vec![],
+            }],
+            initializers,
+            inputs: vec![],
+            outputs: vec![],
+        })
+    }
+
+    #[test]
+    fn rebuilds_older_models_without_prelu() {
+        let fresh = build_compact_onnx(&safetensors(&tiny())).unwrap();
+        let old = old_model(&tiny());
+        assert!(old.windows(5).any(|w| w == b"PRelu"));
+        // Aus dem alten Modell entsteht genau das heutige, und das bleibt so
+        assert_eq!(rebuild_onnx(&old).unwrap(), fresh);
+        assert_eq!(rebuild_onnx(&fresh.0).unwrap(), fresh);
+        // Kaputte Dateien: abgeschnitten, Unsinn, riesige Längenangabe, zu groß
+        assert!(rebuild_onnx(&old[..old.len() - 7]).is_err());
+        assert!(rebuild_onnx(b"\x3a\xff\xff\xff\xff\xff\xff\xff\xff\x7f").is_err());
+        assert!(rebuild_onnx(&[0xff; 64]).is_err());
+        assert!(rebuild_onnx(b"").is_err(), "keine Gewichte");
+        assert!(rebuild_onnx(&vec![0u8; MAX_ONNX + 1]).is_err());
+        // Form passt nicht zu den Daten
+        let mut t = tiny();
+        t[2].1 = vec![2, 2];
+        assert!(rebuild_onnx(&old_model(&t)).is_err());
+        assert!(is_weight("body.12.bias") && !is_weight("body..weight"));
+        assert!(!is_weight("body.1.weight.x") && !is_weight("nearest"));
+    }
+
     #[test]
     fn builds_the_graph_and_checks_the_weights() {
         let (onnx, scale) = build_compact_onnx(&safetensors(&tiny())).unwrap();
         assert_eq!(scale, 2);
         assert!(onnx.len() > 2000);
+        // Kein `PRelu`: sonst rechnet das Modell mit WebGPU nur auf der CPU
+        assert!(!onnx.windows(5).any(|w| w == b"PRelu"));
         // Kaputte Dateien: abgeschnitten, falsche Form, fehlender Bias, Unsinn
         let good = safetensors(&tiny());
         assert!(build_compact_onnx(&good[..good.len() - 4]).is_err());

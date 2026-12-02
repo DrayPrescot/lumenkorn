@@ -10,7 +10,7 @@
 
 use crate::accel::Model;
 use crate::error::{Error, Result};
-use crate::onnx_writer::{Attr, Graph, Initializer, Io, Node};
+use crate::onnx_writer::{Attr, Dim, Graph, Initializer, Io, Node};
 use crate::torch_legacy::{self, Tensor as TorchTensor};
 use lumenkorn_develop::color::{self, luma};
 use lumenkorn_develop::tr;
@@ -203,16 +203,31 @@ pub fn build_drunet_onnx(pth: &[u8]) -> Result<Vec<u8>> {
     g.inputs = vec![
         Io {
             name: "image".into(),
-            dims: vec![Some(1), Some(3), None, None],
+            dims: vec![
+                Dim::Fixed(1),
+                Dim::Fixed(3),
+                Dim::Named("d2"),
+                Dim::Named("d3"),
+            ],
         },
         Io {
             name: "sigma".into(),
-            dims: vec![Some(1), Some(1), None, None],
+            dims: vec![
+                Dim::Fixed(1),
+                Dim::Fixed(1),
+                Dim::Named("d2"),
+                Dim::Named("d3"),
+            ],
         },
     ];
     g.outputs = vec![Io {
         name: "denoised".into(),
-        dims: vec![Some(1), Some(3), None, None],
+        dims: vec![
+            Dim::Fixed(1),
+            Dim::Fixed(3),
+            Dim::Named("d2"),
+            Dim::Named("d3"),
+        ],
     }];
     Ok(crate::onnx_writer::encode(&g))
 }

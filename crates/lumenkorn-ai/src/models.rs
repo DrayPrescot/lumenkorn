@@ -15,7 +15,7 @@
 //! <daten>/ki/masken/sam2-decoder.onnx        Gewichte in den *.onnx_data daneben)
 //! <daten>/ki/masken/sky.onnx                (skyseg/U²-Net, „Himmel“)
 //! <daten>/ki/entrauschen/drunet.onnx        (DRUNet, aus drunet_color.pth erzeugt)
-//! <daten>/ki/vergroessern/upscale.onnx      (Super-Auflösung, aus den safetensors erzeugt)
+//! <daten>/ki/vergroessern/upscale-v2.onnx   (Super-Auflösung, aus den safetensors erzeugt)
 //! <daten>/ki/gesichter/yunet.onnx           (Gesichter finden)
 //! <daten>/ki/gesichter/sface.onnx           (Gesichter wiedererkennen)
 //! <daten>/ki/reparatur/lama.onnx            (LaMa, KI-Reparatur)
@@ -249,7 +249,10 @@ const NOMOS_COMPACT: &str = "https://huggingface.co/Phips/2xNomosUni_compact_mul
 /// Original-Gewichte (werden nach dem Umwandeln gelöscht)
 const UPSCALE_WEIGHTS: &str = "2xNomosUni_compact_multijpg_ldl.safetensors";
 /// Fertiges Modell im Ordner für die Super-Auflösung; entsteht lokal
-pub const UPSCALE_MODEL: &str = "upscale.onnx";
+pub const UPSCALE_MODEL: &str = "upscale-v2.onnx";
+/// Dasselbe aus 1.2.14/1.2.15, mit `PRelu` (lief mit WebGPU nur auf der CPU);
+/// [`upgrade_upscale`] baut es um
+const OLD_UPSCALE_MODEL: &str = "upscale.onnx";
 
 pub fn upscale_dir(data_dir: &Path) -> PathBuf {
     ai_dir(data_dir).join("vergroessern")
@@ -754,8 +757,12 @@ pub fn status(data_dir: &Path) -> Status {
         } else {
             manifest.denoise.iter().filter_map(|f| f.size).sum()
         };
-    // Wie beim Entrauschen: fertig erst mit dem erzeugten ONNX-Modell
-    let upscale_ready = upscale_dir(data_dir).join(UPSCALE_MODEL).is_file();
+    // Wie beim Entrauschen: fertig erst mit dem erzeugten ONNX-Modell (ein
+    // altes wird beim Laden umgebaut, siehe `upgrade_upscale`)
+    let upscale_ready = {
+        let dir = upscale_dir(data_dir);
+        dir.join(UPSCALE_MODEL).is_file() || dir.join(OLD_UPSCALE_MODEL).is_file()
+    };
     let upscale_download_size = runtime_size
         + if upscale_ready {
             0
@@ -842,6 +849,13 @@ pub fn download_missing(
 
     let dir = component_dir(data_dir, component);
     std::fs::create_dir_all(&dir)?;
+    // Modell aus 1.2.14/1.2.15 umbauen statt neu laden. Ist es unbrauchbar,
+    // ist es danach gelöscht, und die Gewichte werden unten neu geladen.
+    if component == Component::Upscale
+        && let Err(e) = upgrade_upscale(data_dir)
+    {
+        log::warn!("Altes Modell der Super-Auflösung nicht umgebaut: {e}");
+    }
 
     let need_runtime = crate::runtime::find_library(&ai).is_none();
     // Schon umgewandelt: die Original-Gewichte nicht erneut laden
@@ -931,10 +945,7 @@ pub fn download_missing(
             Ok((o, 2)) => o,
             Ok((_, s)) => {
                 let _ = std::fs::remove_file(&src);
-                return Err(Error::ModelFormat(tr!(
-                    "Das Modell vergrößert {s}×, erwartet ist 2×",
-                    "The model enlarges {s}×, 2× is expected"
-                )));
+                return Err(wrong_scale(s));
             }
             Err(e) => {
                 let _ = std::fs::remove_file(&src);
@@ -943,7 +954,42 @@ pub fn download_missing(
         };
         lumenkorn_develop::fsutil::write_atomic(&dir.join(UPSCALE_MODEL), &onnx)?;
         let _ = std::fs::remove_file(src);
+        let _ = std::fs::remove_file(dir.join(OLD_UPSCALE_MODEL));
     }
+    Ok(())
+}
+
+fn wrong_scale(s: usize) -> Error {
+    Error::ModelFormat(tr!(
+        "Das Modell vergrößert {s}×, erwartet ist 2×",
+        "The model enlarges {s}×, 2× is expected"
+    ))
+}
+
+/// Baut das Modell der Super-Auflösung aus 1.2.14/1.2.15 aus seinen eigenen
+/// Gewichten neu, ohne Download: Es enthielt `PRelu` und rechnete deshalb mit
+/// WebGPU nur auf der CPU. Ist es unbrauchbar, wird es gelöscht; dann gilt die
+/// Super-Auflösung als nicht installiert und lässt sich neu laden.
+pub fn upgrade_upscale(data_dir: &Path) -> Result<()> {
+    let dir = upscale_dir(data_dir);
+    let old = dir.join(OLD_UPSCALE_MODEL);
+    if dir.join(UPSCALE_MODEL).is_file() || !old.is_file() {
+        return Ok(());
+    }
+    let onnx = match crate::upscale::rebuild_onnx(&std::fs::read(&old)?) {
+        Ok((o, 2)) => o,
+        Ok((_, s)) => {
+            let _ = std::fs::remove_file(&old);
+            return Err(wrong_scale(s));
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&old);
+            return Err(e);
+        }
+    };
+    lumenkorn_develop::fsutil::write_atomic(&dir.join(UPSCALE_MODEL), &onnx)?;
+    let _ = std::fs::remove_file(&old);
+    log::info!("Modell der Super-Auflösung für die GPU umgebaut");
     Ok(())
 }
 
@@ -1764,5 +1810,34 @@ mod tests {
         // Der empfangene Teil bleibt für die Fortsetzung liegen
         assert_eq!(data, content()[..data.len()]);
         assert!(!data.is_empty());
+    }
+
+    /// Ein Modell aus 1.2.14/1.2.15 wird ohne Download umgebaut; ein
+    /// unbrauchbares wird gelöscht, damit es sich neu laden lässt.
+    #[test]
+    fn upgrades_the_old_upscale_model() {
+        use crate::upscale::tests::{old_model, safetensors, tiny};
+        let data = tempfile::tempdir().unwrap();
+        let dir = upscale_dir(data.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        let (old, new) = (dir.join(OLD_UPSCALE_MODEL), dir.join(UPSCALE_MODEL));
+        upgrade_upscale(data.path()).unwrap();
+        assert!(!new.exists(), "nichts installiert: nichts zu tun");
+
+        std::fs::write(&old, old_model(&tiny())).unwrap();
+        assert!(status(data.path()).upscale_ready);
+        upgrade_upscale(data.path()).unwrap();
+        assert!(!old.exists());
+        let want = crate::upscale::build_compact_onnx(&safetensors(&tiny()))
+            .unwrap()
+            .0;
+        assert_eq!(std::fs::read(&new).unwrap(), want);
+        assert!(status(data.path()).upscale_ready);
+
+        std::fs::remove_file(&new).unwrap();
+        std::fs::write(&old, b"kaputt").unwrap();
+        assert!(upgrade_upscale(data.path()).is_err());
+        assert!(!old.exists() && !new.exists());
+        assert!(!status(data.path()).upscale_ready);
     }
 }

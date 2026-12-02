@@ -3,7 +3,11 @@
 //!     LUMENKORN_TEST_ORT_GPU=/pfad/runtime-webgpu/libonnxruntime.so \
 //!     LUMENKORN_TEST_DENOISE=/pfad cargo test -p lumenkorn-ai --test gpu
 //!
-//! Weitere Modelle: `LUMENKORN_TEST_SEG`, `LUMENKORN_TEST_BIOCLIP`, `LUMENKORN_TEST_OWL` (Ordner).
+//! Weitere Modelle: `LUMENKORN_TEST_SEG`, `LUMENKORN_TEST_BIOCLIP`, `LUMENKORN_TEST_OWL` (Ordner),
+//! `LUMENKORN_TEST_UPSCALE` (Datei `upscale*.onnx` aus dem KI-Ordner, auch eine alte).
+//!
+//! Unter Windows eine Kopie des Laufzeitordners nehmen: Scheitert ein Modell auf
+//! der GPU, merkt sich `nur-cpu.json` neben der Laufzeit das für die App.
 //!
 //! Ohne Grafikkarte genügt ein Software-Vulkan (Mesa lavapipe) – dann sehr
 //! langsam, aber die Ergebnisse sind dieselben.
@@ -302,4 +306,70 @@ fn bioclip_on_gpu_matches_cpu() {
         .fold(1.0f32, f32::min);
     eprintln!("kleinster Kosinus GPU/CPU: {min:.5}");
     assert!(min > 0.995, "Embeddings weichen ab: {min}");
+}
+
+/// Super-Auflösung: Das umgebaute Modell (ohne `PRelu`) rechnet auf der GPU
+/// und liefert dasselbe wie auf der CPU.
+#[test]
+fn upscale_on_gpu_matches_cpu() {
+    let (Some(_), Ok(file)) = (gpu_lib(), std::env::var("LUMENKORN_TEST_UPSCALE")) else {
+        eprintln!("übersprungen: LUMENKORN_TEST_ORT_GPU/LUMENKORN_TEST_UPSCALE fehlen");
+        return;
+    };
+    let _g = SERIAL.lock().unwrap();
+    let (onnx, scale) = lumenkorn_ai::upscale::rebuild_onnx(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(scale, 2);
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("upscale-test.onnx");
+    std::fs::write(&path, onnx).unwrap();
+    // Kacheln wie in `superres` (256 + 2·24 px), dazwischen eine kleinere vom
+    // Bildrand: Eine Sitzung bekommt nacheinander verschiedene Formen
+    let tiles = [(304usize, 304usize), (304, 131), (75, 304), (304, 304)];
+    let image = |w: usize, h: usize| -> Vec<f32> {
+        (0..3 * w * h)
+            .map(|i| {
+                let (c, p) = (i / (w * h), i % (w * h));
+                let (px, py) = (p % w, p / w);
+                let edge = if (px / 19 + py / 23) % 2 == 0 {
+                    0.25
+                } else {
+                    0.0
+                };
+                0.2 + 0.1 * c as f32 + 0.3 * px as f32 / w as f32 + edge
+            })
+            .collect()
+    };
+    let run = |gpu: bool| {
+        accel::set_use_gpu(gpu);
+        let up = lumenkorn_ai::upscale::Upscaler::load(&path).unwrap();
+        assert_eq!(up.on_gpu(), gpu, "Modell läuft nicht wie gewünscht");
+        // Erster Lauf übersetzt die Shader
+        up.run(image(304, 304), 304, 304).unwrap();
+        let t = std::time::Instant::now();
+        let out: Vec<Vec<f32>> = tiles
+            .iter()
+            .map(|&(w, h)| up.run(image(w, h), w, h).unwrap())
+            .collect();
+        eprintln!(
+            "Super-Auflösung {}, {} Kacheln: {:.2?}",
+            if gpu { "GPU" } else { "CPU" },
+            tiles.len(),
+            t.elapsed()
+        );
+        out
+    };
+    let cpu = run(false);
+    let gpu = run(true);
+    assert!(accel::active().gpu_error.is_none());
+    for ((a, b), (w, h)) in cpu.iter().zip(&gpu).zip(tiles) {
+        assert_eq!(a.len(), 3 * w * h * 4);
+        assert_eq!(b.len(), a.len());
+        let max = a
+            .iter()
+            .zip(b)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
+        eprintln!("{w}×{h}: größte Abweichung GPU/CPU {max:e}");
+        assert!(max < 1e-3, "GPU weicht ab ({w}×{h}): {max}");
+    }
 }

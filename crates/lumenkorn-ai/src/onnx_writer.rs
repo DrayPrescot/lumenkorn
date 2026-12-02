@@ -58,10 +58,18 @@ pub struct Initializer {
     pub data: Vec<f32>,
 }
 
-/// Eingang/Ausgang: Name und Form; `None` = dynamische Dimension.
+/// Eine Dimension eines Eingangs/Ausgangs: fest oder dynamisch mit Namen.
+/// Gleiche Namen sagen ONNX Runtime, dass die Größen gleich sind; die
+/// WebGPU-Laufzeit verlässt sich darauf und verwendet danach Puffer wieder.
+pub enum Dim {
+    Fixed(i64),
+    Named(&'static str),
+}
+
+/// Eingang/Ausgang: Name und Form.
 pub struct Io {
     pub name: String,
-    pub dims: Vec<Option<i64>>,
+    pub dims: Vec<Dim>,
 }
 
 pub struct Graph {
@@ -73,11 +81,11 @@ pub struct Graph {
 
 fn value_info(io: &Io) -> Buf {
     let mut shape = Buf::default();
-    for (i, d) in io.dims.iter().enumerate() {
+    for d in &io.dims {
         let mut dim = Buf::default();
         match d {
-            Some(v) => dim.int(1, *v),
-            None => dim.str(2, &format!("d{i}")),
+            Dim::Fixed(v) => dim.int(1, *v),
+            Dim::Named(n) => dim.str(2, n),
         }
         shape.msg(1, dim);
     }

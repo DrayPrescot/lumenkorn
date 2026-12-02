@@ -158,10 +158,7 @@
   {/if}
   <hr />
   <button role="menuitem" disabled={!targetImages.length || superres.running} onclick={() => run(() => superres.open(targetImages.filter((i) => !i.missing).map((i) => i.id)))}>
-    <span>
-      {targetImages.length > 1 ? t("Super-Auflösung … ({n} Fotos)", { n: targetImages.length }) : t("Super-Auflösung …")}
-      <small>{t("doppelte Kantenlänge als neue DNG")}</small>
-    </span>
+    <span>{targetImages.length > 1 ? t("Super-Auflösung … ({n} Fotos)", { n: targetImages.length }) : t("Super-Auflösung …")}</span>
   </button>
   <hr />
   <div class="label">{many ? t("Zusammenfügen ({n} Fotos)", { n: lib.selection.size }) : t("Zusammenfügen")}</div>

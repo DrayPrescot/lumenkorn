@@ -56,6 +56,8 @@ fn upscaler(state: &AppState) -> Result<Arc<Upscaler>, Error> {
             "Nomos Compact (super resolution)",
         ),
         || {
+            // Modell aus 1.2.14/1.2.15 (nur CPU) einmalig für die GPU umbauen
+            models::upgrade_upscale(&state.data_dir).map_err(err)?;
             let path = models::upscale_dir(&state.data_dir).join(models::UPSCALE_MODEL);
             Upscaler::load(&path).map_err(err)
         },
