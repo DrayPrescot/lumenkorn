@@ -12,6 +12,9 @@
 //! ähnlicher Punkte (Sommersprossen, Bartstoppeln) über die Dichte. Dunkle,
 //! kaum rote Flecken mit deutlichem Kontrast gelten als Muttermal
 //! ([`SpotKind::Mole`]); ob sie bleiben, entscheidet der Aufrufer.
+//! Erhabene Pickel und Narben zeigen bei seitlichem Licht eine helle und eine
+//! dunkle Hälfte: Liegt neben einem dunklen ein ähnlich großer heller Fleck,
+//! gilt das Paar als Unebenheit ([`SpotKind::Bump`]).
 //!
 //! **Ausbessern.** Wie der Reparaturpinsel gängiger Programme: Für jeden
 //! Bereich wird daneben eine passende Stelle gesucht (ähnliche Struktur am
@@ -48,6 +51,20 @@ pub enum SpotKind {
     Blemish,
     /// Dunkler, kaum roter Fleck mit klarem Kontrast: Muttermal, Leberfleck
     Mole,
+    /// Erhabener Pickel oder Narbe: helle und dunkle Hälfte nebeneinander
+    Bump,
+}
+
+/// Wie gründlich gesucht wird
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Thoroughness {
+    /// Nur deutliche Stellen
+    Gentle,
+    #[default]
+    Normal,
+    /// Auch schwache Stellen und solche in unruhiger Haut; mehr Fehltreffer
+    Thorough,
 }
 
 /// Eine gefundene Stelle.
@@ -80,6 +97,8 @@ pub struct Tuning {
     /// Schwelle als Vielfaches der Unruhe der Haut (robuste Standardabweichung
     /// der DoG-Antwort)
     pub noise_k: f32,
+    /// Mindestdeutlichkeit eines Flecks (Vielfaches der Schwelle)
+    pub min_score: f32,
     /// Mindestkontrast in der Mitte eines Flecks, Helligkeit bzw. Rot (Oklab)
     pub min_dark: f32,
     pub min_red: f32,
@@ -103,6 +122,16 @@ pub struct Tuning {
     /// größter auszubessernder Radius; sonst Schatten
     pub mole_sharp: f32,
     pub mole_size: f32,
+    /// Unebenheit: Mindestdeutlichkeit beider Hälften, Abstand der Hälften
+    /// je Radius (von, bis) und höchste Dunkelheit der dunklen Hälfte (darüber
+    /// ist es ein Fleck mit Glanzlicht, etwa ein erhabenes Muttermal)
+    pub bump_min: f32,
+    pub bump_dist: (f32, f32),
+    pub bump_dark: f32,
+    /// Höchstes Größenverhältnis der Hälften und höchstes Verhältnis der
+    /// Krümmungen je Hälfte (strenger als bei Flecken: Faltenkanten)
+    pub bump_ratio: f32,
+    pub bump_elongation: f32,
     /// Auszubessernder Radius je Randradius des Flecks
     pub heal_scale: f32,
     /// Gesichtsgröße, auf die vor der Suche verkleinert wird
@@ -115,6 +144,7 @@ impl Default for Tuning {
             r_min: 0.004,
             r_max: 0.015,
             noise_k: 3.5,
+            min_score: 1.0,
             min_dark: 0.02,
             min_red: 0.01,
             red_weight: 1.0,
@@ -128,8 +158,35 @@ impl Default for Tuning {
             shade_red: 0.15,
             mole_sharp: 0.55,
             mole_size: 0.014,
+            bump_min: 2.0,
+            bump_dist: (0.8, 2.5),
+            bump_dark: 0.12,
+            bump_ratio: 2.0,
+            bump_elongation: 3.0,
             heal_scale: 1.3,
             work_size: 1000.0,
+        }
+    }
+}
+
+impl Tuning {
+    /// Schwellen für eine Stufe der Gründlichkeit
+    pub fn for_level(level: Thoroughness) -> Self {
+        let t = Self::default();
+        match level {
+            Thoroughness::Gentle => Self {
+                min_score: 1.3,
+                bump_min: 2.6,
+                dense_count: 5,
+                ..t
+            },
+            Thoroughness::Normal => t,
+            Thoroughness::Thorough => Self {
+                min_score: 0.8,
+                bump_min: 1.4,
+                dense_count: 10,
+                ..t
+            },
         }
     }
 }
@@ -282,53 +339,33 @@ pub fn detect_traced(
                 .collect()
         })
         .collect();
-
-    // Örtliche Maxima über Ort und Größe; schwache zählen nur für die Dichte
-    const WEAK: f32 = 0.5;
-    let cands: Vec<Cand> = (1..h - 1)
-        .into_par_iter()
-        .flat_map_iter(|y| {
-            let (score, m) = (&score, &m);
-            (1..w - 1).flat_map(move |x| {
-                let p = y * w + x;
-                (0..levels).filter_map(move |i| {
-                    let v = score[i][p];
-                    if v < WEAK || m[p] < 0.9 {
-                        return None;
-                    }
-                    for j in i.saturating_sub(1)..(i + 2).min(levels) {
-                        for dy in [-1isize, 0, 1] {
-                            for dx in [-1isize, 0, 1] {
-                                if j == i && dx == 0 && dy == 0 {
-                                    continue;
-                                }
-                                let q = (p as isize + dy * w as isize + dx) as usize;
-                                if score[j][q] > v {
-                                    return None;
-                                }
-                            }
-                        }
-                    }
-                    Some(Cand {
-                        x,
-                        y,
-                        level: i,
-                        score: v,
-                    })
-                })
-            })
+    // Heller als die Umgebung (Glanzlicht auf einer Erhebung)
+    let bright: Vec<Vec<f32>> = (0..levels)
+        .map(|i| {
+            let td = tau[i].0;
+            dark[i].par_iter().map(|d| (-d).max(0.0) / td).collect()
         })
         .collect();
 
+    // Örtliche Maxima über Ort und Größe; schwache zählen nur für die Dichte
+    const WEAK: f32 = 0.5;
+    let cands = maxima(&score, &m, w, h, WEAK);
+    let lights = maxima(&bright, &m, w, h, WEAK);
+
     let radius = |c: &Cand| SQRT_2 * sigmas[c.level];
-    // Rund statt länglich: Krümmung der „Fleckigkeit“ auf der Stufe des Kandidaten
-    let round = |c: &Cand| {
+    // Rund statt länglich: Krümmung der „Fleckigkeit“ auf der Stufe des
+    // Kandidaten (bei Glanzlichtern der Helligkeit)
+    let round_as = |c: &Cand, light: bool, e: f32| {
         let (td, tr) = tau[c.level];
         let (l, a) = &blurred[c.level];
         let field = |x: isize, y: isize| {
             let x = x.clamp(0, w as isize - 1) as usize;
             let y = y.clamp(0, h as isize - 1) as usize;
-            -l[y * w + x] / td + t.red_weight * a[y * w + x] / tr
+            if light {
+                l[y * w + x] / td
+            } else {
+                -l[y * w + x] / td + t.red_weight * a[y * w + x] / tr
+            }
         };
         let st = sigmas[c.level].round().max(1.0) as isize;
         let (x, y) = (c.x as isize, c.y as isize);
@@ -341,9 +378,9 @@ pub fn detect_traced(
             / (4.0 * s2);
         let tr = fxx + fyy;
         let det = fxx * fyy - fxy * fxy;
-        let e = t.elongation;
         tr < 0.0 && det > 0.0 && tr * tr / det < (e + 1.0) * (e + 1.0) / e
     };
+    let round = |c: &Cand| round_as(c, false, t.elongation);
     let mut reject = |c: &Cand, reason: &'static str| {
         trace(Rejected {
             x: region.x as f32 + (c.x as f32 + 0.5) / fx,
@@ -354,7 +391,7 @@ pub fn detect_traced(
     };
     let mut strong: Vec<Cand> = Vec::new();
     for c in &cands {
-        if c.score < 1.0 {
+        if c.score < t.min_score {
             reject(c, "schwach");
         } else if !round(c) {
             reject(c, "länglich");
@@ -383,8 +420,100 @@ pub fn detect_traced(
     }
 
     let mut spots = Vec::new();
+    let to_photo = |x: f32, y: f32| (region.x as f32 + x / fx, region.y as f32 + y / fy);
+    // Unebenheiten: dunkler Fleck mit ähnlich großem Glanzlicht daneben
     let dr = t.dense_radius * fs;
-    for c in &kept {
+    // Viele ähnlich deutliche Punkte ringsum: Stoppeln, Hautstruktur, Glanz
+    let crowded = |set: &[Cand], c: &Cand| {
+        set.iter()
+            .filter(|o| {
+                let d2 = (o.x as f32 - c.x as f32).powi(2) + (o.y as f32 - c.y as f32).powi(2);
+                d2 < dr * dr && d2 > (0.8 * radius(c)).powi(2) && o.score >= t.dense_ratio * c.score
+            })
+            .count()
+            >= t.dense_count
+    };
+    let bright_lobes: Vec<&Cand> = lights
+        .iter()
+        .filter(|b| {
+            b.score >= t.bump_min
+                && round_as(b, true, t.bump_elongation)
+                && in_skin(&skin, w, h, (b.x, b.y), 1.5 * radius(b))
+                && !crowded(&lights, b)
+        })
+        .collect();
+    let mut paired = vec![false; kept.len()];
+    let mut bumps: Vec<(f32, f32, f32, f32)> = Vec::new();
+    for (k, c) in kept.iter().enumerate() {
+        if c.score < t.bump_min || !round_as(c, false, t.bump_elongation) {
+            continue;
+        }
+        let rc = radius(c);
+        let dist = |b: &Cand| {
+            ((b.x as f32 - c.x as f32).powi(2) + (b.y as f32 - c.y as f32).powi(2)).sqrt()
+        };
+        let Some(b) = bright_lobes
+            .iter()
+            .filter(|b| {
+                let rb = radius(b);
+                let (rl, d) = (0.5 * (rb + rc), dist(b));
+                rb.max(rc) <= t.bump_ratio * rb.min(rc)
+                    && d >= t.bump_dist.0 * rl
+                    && d <= t.bump_dist.1 * rl
+            })
+            .max_by(|a, b| a.score.total_cmp(&b.score))
+        else {
+            continue;
+        };
+        if crowded(&cands, c) {
+            reject(c, "Unebenheit dicht");
+            continue;
+        }
+        // Sehr dunkle Hälfte: Fleck mit Glanzlicht (erhabenes Muttermal)
+        let (td, tr) = tau[c.level];
+        let Some(ms) = measure(&lab, &m, w, h, (c.x, c.y), rc, (td, tr / t.red_weight)) else {
+            continue;
+        };
+        if ms.dark >= t.bump_dark {
+            continue;
+        }
+        let (mx, my) = (
+            0.5 * (b.x + c.x) as f32 + 0.5,
+            0.5 * (b.y + c.y) as f32 + 0.5,
+        );
+        // Beide Hälften samt Rand: halber Abstand plus der größere Teil
+        let r_fix = 0.5 * dist(b) + (t.heal_scale * ms.edge + 1.0).max(radius(b));
+        if !in_skin(&skin, w, h, (mx as usize, my as usize), 1.1 * r_fix) {
+            reject(c, "Unebenheit am Rand");
+            continue;
+        }
+        paired[k] = true;
+        if !bumps
+            .iter()
+            .any(|o| (o.0 - mx).hypot(o.1 - my) < 0.8 * o.2.max(r_fix))
+        {
+            bumps.push((mx, my, r_fix, c.score.min(b.score)));
+        }
+    }
+    for &(x, y, r_fix, sc) in &bumps {
+        let (px, py) = to_photo(x, y);
+        spots.push(Spot {
+            x: px,
+            y: py,
+            radius: r_fix / fx,
+            kind: SpotKind::Bump,
+            score: sc,
+            dark: 0.0,
+            red: 0.0,
+            yellow: 0.0,
+            sharpness: 0.0,
+        });
+    }
+
+    for (k, c) in kept.iter().enumerate() {
+        if paired[k] {
+            continue;
+        }
         let (td, tr) = tau[c.level];
         let Some(ms) = measure(
             &lab,
@@ -444,6 +573,45 @@ pub fn detect_traced(
         });
     }
     spots
+}
+
+/// Örtliche Maxima von `score` über Ort und Größenstufe, mindestens `min`
+/// und in der Haut (`m`)
+fn maxima(score: &[Vec<f32>], m: &[f32], w: usize, h: usize, min: f32) -> Vec<Cand> {
+    let levels = score.len();
+    (1..h - 1)
+        .into_par_iter()
+        .flat_map_iter(|y| {
+            (1..w - 1).flat_map(move |x| {
+                let p = y * w + x;
+                (0..levels).filter_map(move |i| {
+                    let v = score[i][p];
+                    if v < min || m[p] < 0.9 {
+                        return None;
+                    }
+                    for j in i.saturating_sub(1)..(i + 2).min(levels) {
+                        for dy in [-1isize, 0, 1] {
+                            for dx in [-1isize, 0, 1] {
+                                if j == i && dx == 0 && dy == 0 {
+                                    continue;
+                                }
+                                let q = (p as isize + dy * w as isize + dx) as usize;
+                                if score[j][q] > v {
+                                    return None;
+                                }
+                            }
+                        }
+                    }
+                    Some(Cand {
+                        x,
+                        y,
+                        level: i,
+                        score: v,
+                    })
+                })
+            })
+        })
+        .collect()
 }
 
 /// Ob der Kreis um (`cx`, `cy`) ganz im Bild und in der Haut liegt
@@ -1239,6 +1407,51 @@ mod tests {
         let s = at(330.0, 90.0).expect("Schorf gefunden");
         assert_eq!(s.kind, SpotKind::Blemish, "{s:?}");
         assert_eq!(spots.len(), 3, "{spots:?}");
+    }
+
+    /// Haut mit einer runden Erhebung (Radius `s`), Licht von links oben:
+    /// helle und dunkle Hälfte, kein Farbunterschied
+    fn bump_image(w: usize, h: usize, (cx, cy): (f32, f32), s: f32, amp: f32) -> ImageF32 {
+        let base = skin_image(w, h);
+        let (lx, ly) = (-SQRT_2 / 2.0, -SQRT_2 / 2.0);
+        ImageF32::from_fn(w, h, |x, y| {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            let hgt = (-(dx * dx + dy * dy) / (2.0 * s * s)).exp();
+            let f = 1.0 + amp * (dx * lx + dy * ly) / s * hgt;
+            base.data[y * w + x].map(|v| v * f)
+        })
+    }
+
+    #[test]
+    fn finds_raised_bump_as_one_spot() {
+        let (w, h) = (400, 320);
+        let img = bump_image(w, h, (200.0, 240.0), 5.0, 0.35);
+        let spots = detect(&img, &region(w, h), &Tuning::default());
+        let b = spots
+            .iter()
+            .find(|s| s.kind == SpotKind::Bump)
+            .expect("Unebenheit gefunden");
+        // Mitte zwischen den Hälften, Kreis deckt beide ab
+        assert!(
+            (b.x - 200.0).abs() < 4.0 && (b.y - 240.0).abs() < 4.0,
+            "{b:?}"
+        );
+        assert!(b.radius >= 7.0 && b.radius < 25.0, "{b:?}");
+        // Nicht zusätzlich als Fleck oder Muttermal
+        let near = spots
+            .iter()
+            .filter(|s| (s.x - 200.0).hypot(s.y - 240.0) < 12.0)
+            .count();
+        assert_eq!(near, 1, "{spots:?}");
+        // Eine schwache Erhebung findet nur die gründliche Suche
+        let faint = bump_image(w, h, (200.0, 240.0), 5.0, 0.22);
+        let found = |l| {
+            detect(&faint, &region(w, h), &Tuning::for_level(l))
+                .iter()
+                .any(|s| s.kind == SpotKind::Bump && (s.x - 200.0).hypot(s.y - 240.0) < 12.0)
+        };
+        assert!(found(Thoroughness::Thorough));
+        assert!(!found(Thoroughness::Normal) && !found(Thoroughness::Gentle));
     }
 
     #[test]

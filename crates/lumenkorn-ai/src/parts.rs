@@ -1157,7 +1157,7 @@ fn face_skin_into(
     paste_classes(&mut skin, &placed, &classes, &[C_FACE]);
     let mut bound = Canvas::new(c.w as u32, c.h as u32);
     bound.polygon(
-        &at.poly(&grow(&oval, if retouch { 0.95 } else { 1.08 })),
+        &at.poly(&grow(&oval, if retouch { 1.0 } else { 1.08 })),
         true,
     );
     for (s, b) in skin.v.iter_mut().zip(&bound.v) {

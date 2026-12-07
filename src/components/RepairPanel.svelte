@@ -3,7 +3,7 @@
   // mehrere Auswahlen zu einer Reparatur zusammenfassen, erst nach
   // Bestätigung mit KI füllen. Dazu „Hautunreinheiten entfernen“: findet die
   // Stellen selbst und bessert sie ohne LaMa aus.
-  import { api, type MaskShape, type RepairLayer } from "../lib/api";
+  import { api, type MaskShape, type RepairLayer, type RetouchLevel } from "../lib/api";
   import { describeShape, dev, type NewMaskKind } from "../lib/develop.svelte";
   import { lib } from "../lib/store.svelte";
   import { t } from "../lib/i18n";
@@ -22,7 +22,11 @@
   const canRun = $derived(ready && lib.aiOn);
   // Retusche: Gesichter finden die Modelle für Personen, ausgebessert wird ohne LaMa
   const retouchReady = $derived(segReady && !!lib.ai?.partsReady);
-  let moles = $state(false);
+  const levels: { id: RetouchLevel; label: string; hint: string }[] = [
+    { id: "gentle", label: t("Zurückhaltend"), hint: t("Nur deutliche Stellen") },
+    { id: "normal", label: t("Normal"), hint: t("Deutliche und mittlere Stellen") },
+    { id: "thorough", label: t("Gründlich"), hint: t("Auch schwache Stellen und solche in unruhiger Haut – danach Fehltreffer wegradieren") },
+  ];
 
   const kinds: { kind: NewMaskKind; label: string; hint: string; ai?: boolean }[] = [
     { kind: "brush", label: t("Pinsel"), hint: t("Bereich übermalen") },
@@ -108,13 +112,18 @@
           <button
             class="btn wide"
             disabled={!retouchReady || !!dev.repairing}
-            onclick={() => dev.autoRetouch(moles)}
-            title={retouchReady ? t("Findet Pickel, Rötungen und kleine Flecken in der Gesichtshaut und bessert sie aus") : t("Benötigt die KI-Masken (unten links unter „KI“)")}
+            onclick={() => dev.autoRetouch()}
+            title={retouchReady ? t("Findet Pickel, Rötungen, kleine Flecken und Erhebungen in der Gesichtshaut und bessert sie aus") : t("Benötigt die KI-Masken (unten links unter „KI“)")}
           >
             <Icon name="sparkle" size={12} /> {t("Hautunreinheiten entfernen")}
           </button>
+          <div class="seg" role="radiogroup" aria-label={t("Gründlichkeit")}>
+            {#each levels as l (l.id)}
+              <button role="radio" aria-checked={dev.retouch.level === l.id} class:on={dev.retouch.level === l.id} disabled={!retouchReady} title={l.hint} onclick={() => (dev.retouch.level = l.id)}>{l.label}</button>
+            {/each}
+          </div>
           <label class="check" class:off={!retouchReady}>
-            <input type="checkbox" bind:checked={moles} disabled={!retouchReady} />
+            <input type="checkbox" bind:checked={dev.retouch.moles} disabled={!retouchReady} />
             {t("Muttermale auch entfernen")}
           </label>
         {/if}

@@ -21,6 +21,7 @@ import {
   type PersonPart,
   type AnimalKind,
   type RepairLayer,
+  type RetouchLevel,
   type ToneCurve,
   type TransferGroups,
   transferParams,
@@ -151,6 +152,8 @@ class Develop {
   // --- Reparatur ---------------------------------------------------------
   /** Laufende Berechnung: Index der Reparatur und Fortschritt */
   repairing = $state<{ index: number; done: number; total: number } | null>(null);
+  /** Einstellungen von „Hautunreinheiten entfernen“ (gelten bis zum Beenden) */
+  retouch = $state<{ level: RetouchLevel; moles: boolean }>({ level: "normal", moles: false });
 
   /** Masken-Werkzeuge arbeiten im Reiter „Reparatur“ auf den Reparaturen. */
   get editsRepairs(): boolean {
@@ -1015,14 +1018,15 @@ class Develop {
 
   /** „Hautunreinheiten entfernen“: Gesichter durchsuchen, Stellen ausbessern
    *  und als eigene Reparatur anlegen (Auswahl lässt sich danach bearbeiten). */
-  async autoRetouch(moles: boolean) {
+  async autoRetouch() {
+    const { level, moles } = this.retouch;
     const id = this.imageId;
     if (id === null || this.repairing) return;
     this.tool = null;
     this.repairing = { index: -1, done: 0, total: 0 };
     try {
       const lens = this.params.lensCorrection && !!this.lensInfo;
-      const res = await api.retouchAuto(id, $state.snapshot(this.params.denoise) as DevelopParams["denoise"], lens, moles);
+      const res = await api.retouchAuto(id, $state.snapshot(this.params.denoise) as DevelopParams["denoise"], lens, moles, level);
       if (this.imageId !== id) return;
       if (!res.result) {
         lib.notify(
@@ -1046,6 +1050,8 @@ class Develop {
         method: "heal",
       });
       if (this.editsRepairs) this.activeMask = list.length - 1;
+      const n = res.shapes.reduce((k, s) => k + (s.type === "brush" ? s.strokes.length : 0), 0);
+      lib.notify(t(n === 1 ? "{n} Stelle ausgebessert." : "{n} Stellen ausgebessert.", { n }));
       this.showOverlay = false;
       this.schedule();
       this.commit();

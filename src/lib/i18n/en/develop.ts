@@ -25,6 +25,8 @@ export default {
   "Reparatur: {error}": "Repair: {error}",
   "Retusche: {error}": "Retouch: {error}",
   "Hautretusche": "Skin retouch",
+  "{n} Stelle ausgebessert.": "{n} spot retouched.",
+  "{n} Stellen ausgebessert.": "{n} spots retouched.",
   "Kein Gesicht gefunden, das groß genug für die Retusche ist.": "No face large enough to retouch was found.",
   "Keine Hautunreinheiten gefunden. Muttermale bleiben, solange „Muttermale auch entfernen“ aus ist.": "No skin blemishes found. Moles stay unless “Remove moles too” is on.",
   "Keine Hautunreinheiten gefunden.": "No skin blemishes found.",

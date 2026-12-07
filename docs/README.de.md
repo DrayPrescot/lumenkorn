@@ -558,12 +558,17 @@ Stelle passend aus dem Bild.
   pixelscharf.
 - Das Ergebnis ist ein Flicken im Datenordner, den die Pipeline direkt nach der Rauschreduzierung
   einsetzt. Reparaturen lassen sich ausblenden, löschen und neu berechnen.
-- **Hautunreinheiten entfernen** sucht in allen Gesichtern Pickel, Rötungen und kleine Flecken und
-  bessert sie aus. Muttermale bleiben, außer **Muttermale auch entfernen** ist an. Die Gesichtshaut
+- **Hautunreinheiten entfernen** sucht in allen Gesichtern Pickel, Rötungen, kleine Flecken und
+  Erhebungen und bessert sie aus. Die **Gründlichkeit** (Zurückhaltend, Normal, Gründlich)
+  bestimmt, wie schwach eine Stelle sein darf; „Gründlich“ sucht auch in unruhiger Haut und findet
+  mehr, darunter einzelne Fehltreffer zum Wegradieren. Muttermale bleiben, außer **Muttermale auch
+  entfernen** ist an; rotbraune Flecken wie abheilende Pickel zählen als Unreinheit. Die Gesichtshaut
   liefern die Modelle der Personenmasken (ohne Augen, Brauen, Lippen, Nasenlöcher und Haaransatz).
   Die Stellen selbst findet Lumenkorn ohne KI: Unterschiede in Helligkeit und Rot gegenüber der
   Umgebung in mehreren Größen, gemessen an der Unruhe der Haut; ein Profil um jede Stelle trennt
-  Unreinheiten und Muttermale von Schatten und Poren. Gefüllt wird mit Hautstruktur aus der Nähe und
+  Unreinheiten und Muttermale von Schatten und Poren. Liegt neben einem dunklen Fleck ein ähnlich
+  großer heller, ist es eine seitlich beleuchtete Erhebung; sie wird als Ganzes ausgebessert.
+  Gefüllt wird mit Hautstruktur aus der Nähe und
   der Farbe des Randes, ohne LaMa. Die Stellen landen als Pinselpunkte in einer eigenen Reparatur
   und lassen sich mit dem Pinsel ergänzen oder wegradieren.
 

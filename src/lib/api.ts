@@ -717,6 +717,9 @@ export interface RepairLayer {
 
 export type RepairMethod = "inpaint" | "heal";
 
+/** Wie gründlich „Hautunreinheiten entfernen“ sucht */
+export type RetouchLevel = "gentle" | "normal" | "thorough";
+
 /** Ergebnis von „Hautunreinheiten entfernen“ */
 export interface RetouchResult {
   /** Gefundene Gesichter, die groß genug für die Suche sind */
@@ -1373,8 +1376,8 @@ export const api = {
   mergeCancel: () => call<void>("merge_cancel"),
   repairCompute: (imageId: number, shapes: MaskShape[], denoise: DevelopParams["denoise"], lens: boolean, method: RepairMethod = "inpaint") =>
     call<string>("repair_compute", { imageId, shapes, denoise, lens, method }),
-  retouchAuto: (imageId: number, denoise: DevelopParams["denoise"], lens: boolean, moles: boolean) =>
-    call<RetouchResult>("retouch_auto", { imageId, denoise, lens, moles }),
+  retouchAuto: (imageId: number, denoise: DevelopParams["denoise"], lens: boolean, moles: boolean, level: RetouchLevel) =>
+    call<RetouchResult>("retouch_auto", { imageId, denoise, lens, moles, level }),
   repairCancel: () => call<void>("repair_cancel"),
   aiDownload: (component: AiComponent = "clip") => call<void>("ai_download", { component }),
   maskSubject: (id: number) => call<MaskResult>("mask_subject", { id }),

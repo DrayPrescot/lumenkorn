@@ -7,8 +7,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- Portrait retouch: **Remove skin blemishes** in the Repair tab finds pimples, red spots and
-  small marks on facial skin and removes them. Moles stay unless “Remove moles too” is on. The
+- Portrait retouch: **Remove skin blemishes** in the Repair tab finds pimples, red spots, small
+  marks and raised bumps (a light and a dark half side by side) on facial skin and removes them.
+  Three levels (Gentle, Normal, Thorough) set how faint a spot may be; Thorough also searches
+  textured skin and finds more, including some false hits to erase. Moles stay unless “Remove
+  moles too” is on; red-brown spots such as healing pimples count as blemishes. The
   spots become a normal repair whose selection you can extend or erase with the brush and
   recompute. Faces are found with the person mask models (OWLv2, Selfie Multiclass, Face Mesh);
   eyes, brows, lips, nostrils and the hairline are left out. The spots are filled with skin

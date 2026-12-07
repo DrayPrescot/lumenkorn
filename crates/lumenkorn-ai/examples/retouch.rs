@@ -19,7 +19,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 fn tuning() -> Tuning {
-    let mut t = Tuning::default();
+    // RT_LEVEL: 0 zurückhaltend, 1 normal, 2 gründlich
+    let level = match std::env::var("RT_LEVEL").as_deref() {
+        Ok("0") => retouch::Thoroughness::Gentle,
+        Ok("2") => retouch::Thoroughness::Thorough,
+        _ => retouch::Thoroughness::Normal,
+    };
+    let mut t = Tuning::for_level(level);
     let Ok(s) = std::env::var("RT") else {
         return t;
     };
@@ -44,6 +50,13 @@ fn tuning() -> Tuning {
             "mole_sharp" => t.mole_sharp = f,
             "mole_size" => t.mole_size = f,
             "heal_scale" => t.heal_scale = f,
+            "min_score" => t.min_score = f,
+            "bump_min" => t.bump_min = f,
+            "bump_dark" => t.bump_dark = f,
+            "bump_lo" => t.bump_dist.0 = f,
+            "bump_hi" => t.bump_dist.1 = f,
+            "bump_ratio" => t.bump_ratio = f,
+            "bump_elongation" => t.bump_elongation = f,
             "work_size" => t.work_size = f,
             _ => panic!("RT: unbekannt {k}"),
         }
@@ -238,7 +251,7 @@ fn main() {
             all.extend(
                 spots
                     .into_iter()
-                    .filter(|s| moles || s.kind == SpotKind::Blemish),
+                    .filter(|s| moles || s.kind != SpotKind::Mole),
             );
             // Punkte für die Suche nach Indizes (Nasenlöcher …)
             let json: Vec<String> = f
@@ -260,7 +273,7 @@ fn main() {
             .unwrap();
         }
         if !planted.is_empty() {
-            let blem: Vec<_> = all.iter().filter(|s| s.kind == SpotKind::Blemish).collect();
+            let blem: Vec<_> = all.iter().filter(|s| s.kind != SpotKind::Mole).collect();
             let hit = |p: &(f32, f32, f32)| {
                 blem.iter()
                     .any(|s| (s.x - p.0).hypot(s.y - p.1) < p.2.max(4.0))
@@ -294,13 +307,27 @@ fn main() {
                 } else {
                     rejected
                         .iter()
-                        .filter(|r| near(r.x, r.y))
+                        .filter(|r| near(r.x, r.y) && !r.reason.starts_with("Licht"))
                         .max_by(|a, b| a.score.total_cmp(&b.score))
                         .map_or("keiner".to_string(), |r| {
                             format!("{} ({:.2})", r.reason, r.score)
                         })
                 };
                 writeln!(synth_log, "#	{name}	{:.0}	{:.0}	{:.1}	{why}", p.0, p.1, p.2).unwrap();
+                // Alles Verworfene in der Nähe (zum Abstimmen)
+                if std::env::var("RT_NEAR").is_ok() {
+                    for r in rejected.iter().filter(|r| near(r.x, r.y)) {
+                        writeln!(
+                            synth_log,
+                            "##	{:.0}	{:.0}	{} ({:.2})",
+                            r.x - p.0,
+                            r.y - p.1,
+                            r.reason,
+                            r.score
+                        )
+                        .unwrap();
+                    }
+                }
             }
             writeln!(synth_log, "{name}	{found}	{}	{extra}", planted.len()).unwrap();
         }
@@ -367,6 +394,7 @@ fn main() {
                 let c = match s.kind {
                     SpotKind::Blemish => Rgb([0, 255, 60]),
                     SpotKind::Mole => Rgb([40, 120, 255]),
+                    SpotKind::Bump => Rgb([255, 40, 220]),
                 };
                 circle(&mut m, s.x - r.x as f32, s.y - r.y as f32, s.radius, c);
             }

@@ -10,7 +10,7 @@ use lumenkorn_core::LockExt;
 use lumenkorn_core::formats::ImageKind;
 use lumenkorn_core::maskstore::MaskFiles;
 use lumenkorn_develop::i18n::tr_s;
-use lumenkorn_develop::retouch::{self, SpotKind};
+use lumenkorn_develop::retouch::{self, SpotKind, Thoroughness};
 use lumenkorn_develop::{
     DenoiseRef, DevelopParams, ImageF32, MaskLayer, MaskShape, RepairMethod, Source, Stroke,
 };
@@ -226,8 +226,9 @@ pub struct RetouchResult {
 const MAX_SPOTS: usize = 1024;
 
 /// „Hautunreinheiten entfernen“: Gesichter suchen, Unreinheiten (bei `moles`
-/// auch Muttermale) finden und ausbessern. Die Stellen kommen als Auswahl
-/// zurück, damit sie sich wie jede Reparatur bearbeiten lassen.
+/// auch Muttermale) finden und ausbessern, so gründlich wie `level`. Die
+/// Stellen kommen als Auswahl zurück, damit sie sich wie jede Reparatur
+/// bearbeiten lassen.
 #[tauri::command]
 pub async fn retouch_auto(
     app: AppHandle,
@@ -235,6 +236,7 @@ pub async fn retouch_auto(
     denoise: Option<DenoiseRef>,
     lens: Option<bool>,
     moles: bool,
+    level: Option<Thoroughness>,
 ) -> Result<RetouchResult, Error> {
     let events = app.clone();
     crate::blocking(app, move |state| {
@@ -246,6 +248,7 @@ pub async fn retouch_auto(
             denoise,
             lens.unwrap_or(false),
             moles,
+            level.unwrap_or_default(),
         )
     })
     .await
@@ -258,6 +261,7 @@ fn auto(
     denoise: Option<DenoiseRef>,
     lens: bool,
     moles: bool,
+    level: Thoroughness,
 ) -> Result<RetouchResult, Error> {
     crate::ai::parts_needed(state)?;
     let t = std::time::Instant::now();
@@ -275,7 +279,7 @@ fn auto(
     ));
     let faces = crate::ai::face_skin(state, &input, (w, h))?;
     let cancel = state.tasks.repair.cancel_flag();
-    let tuning = retouch::Tuning::default();
+    let tuning = retouch::Tuning::for_level(level);
     let mut spots = Vec::new();
     for f in &faces {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
@@ -284,12 +288,13 @@ fn auto(
         spots.extend(retouch::detect(&src.image, &f.region, &tuning));
     }
     let count = |k: SpotKind| spots.iter().filter(|s| s.kind == k).count();
-    let (blemishes, mole_count) = (count(SpotKind::Blemish), count(SpotKind::Mole));
+    let mole_count = count(SpotKind::Mole);
+    let blemishes = spots.len() - mole_count;
     let searched = faces
         .iter()
         .filter(|f| f.region.face_size >= retouch::MIN_FACE)
         .count();
-    spots.retain(|s| moles || s.kind == SpotKind::Blemish);
+    spots.retain(|s| moles || s.kind != SpotKind::Mole);
     spots.sort_by(|a, b| b.score.total_cmp(&a.score));
     spots.truncate(MAX_SPOTS);
     let mut out = RetouchResult {
@@ -321,7 +326,7 @@ fn auto(
     let patch = retouch::heal(&src.image, &alpha, &progress_events(app, image_id), cancel)?;
     out.result = Some(store(state, image_id, patch)?);
     log::info!(
-        "Retusche für Bild {image_id}: {} Gesichter, {} Stellen in {:.2?}",
+        "Retusche ({level:?}) für Bild {image_id}: {} Gesichter, {} Stellen in {:.2?}",
         faces.len(),
         spots.len(),
         t.elapsed()
