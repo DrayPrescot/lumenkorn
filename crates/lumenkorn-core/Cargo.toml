@@ -14,7 +14,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 kamadak-exif = "0.6.1"
 lumenkorn-develop = { path = "../lumenkorn-develop" }
 log = "0.4.34"
-notify = "8.2.0"
+notify = "9.0.0"
 quick-xml = "0.42.0"
 rayon = "1.12.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }

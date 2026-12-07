@@ -12,6 +12,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
   days, so a photo restored from the trash or moved back still has them. After that, the daily
   cleanup removes them, but only when the source folder is reachable and the file is still gone
   (catalog migration 33).
+- notify 9 for watching the source folders.
 
 ### Fixed
 - The People view no longer shows faces from photos whose file was deleted outside Lumenkorn,
