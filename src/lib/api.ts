@@ -546,8 +546,10 @@ export interface Light {
   power: number;
   /** Lichtfarbe in Kelvin, 2000…12000 (5500 neutral) */
   kelvin: number;
-  /** Weichheit 0…100 */
+  /** Weichheit 0…100 (auch Größe der Lampe: Schattenrand) */
   softness: number;
+  /** Wirft Schlagschatten */
+  shadows: boolean;
 }
 
 /** Höchstzahl der Lampen (params.rs: `MAX_LIGHTS`) */

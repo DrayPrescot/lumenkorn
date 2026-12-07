@@ -14,6 +14,7 @@
 use crate::accel::Model;
 use crate::error::{Error, Result};
 use lumenkorn_develop::ImageF32;
+use lumenkorn_develop::guided::{box_mean, guided};
 use lumenkorn_develop::relight::{FAR, GeoMap, oct_encode};
 use lumenkorn_develop::tr;
 use ort::value::Tensor;
@@ -263,95 +264,6 @@ fn focal_shift(points: &[f32], mask: &[f32], w: usize, h: usize) -> (f32, f32) {
     (focal.min(20.0) as f32, shift as f32)
 }
 
-/// Mittelwert über ein Fenster (2r+1)² mit Summentabelle, am Rand verkleinert.
-fn box_mean(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
-    let mut s = vec![0f64; (w + 1) * (h + 1)];
-    for y in 0..h {
-        let mut row = 0f64;
-        for x in 0..w {
-            row += v[y * w + x] as f64;
-            s[(y + 1) * (w + 1) + x + 1] = s[y * (w + 1) + x + 1] + row;
-        }
-    }
-    let mut out = vec![0f32; w * h];
-    for y in 0..h {
-        let (y0, y1) = (y.saturating_sub(r), (y + r + 1).min(h));
-        for x in 0..w {
-            let (x0, x1) = (x.saturating_sub(r), (x + r + 1).min(w));
-            let sum = s[y1 * (w + 1) + x1] - s[y0 * (w + 1) + x1] - s[y1 * (w + 1) + x0]
-                + s[y0 * (w + 1) + x0];
-            out[y * w + x] = (sum / ((y1 - y0) * (x1 - x0)) as f64) as f32;
-        }
-    }
-    out
-}
-
-/// Geführter Filter mit dem Farbbild als Führung: richtet die Felder an den
-/// Kanten des Fotos aus.
-fn guided(guide: &ImageF32, fields: &mut [Vec<f32>], r: usize, eps: f32) {
-    let (w, h) = (guide.width, guide.height);
-    let n = w * h;
-    let ch: Vec<Vec<f32>> = (0..3)
-        .map(|c| guide.data.iter().map(|p| p[c]).collect())
-        .collect();
-    let mean: Vec<Vec<f32>> = ch.iter().map(|c| box_mean(c, w, h, r)).collect();
-    let prod = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).collect::<Vec<f32>>();
-    let mut var = Vec::with_capacity(6);
-    for (i, j) in [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)] {
-        let m = box_mean(&prod(&ch[i], &ch[j]), w, h, r);
-        var.push(
-            (0..n)
-                .map(|k| m[k] - mean[i][k] * mean[j][k] + if i == j { eps } else { 0.0 })
-                .collect::<Vec<f32>>(),
-        );
-    }
-    // Inverse der 3×3-Kovarianz je Pixel (symmetrisch: 6 Werte)
-    let inv: Vec<[f32; 6]> = (0..n)
-        .map(|k| {
-            let (a, b, c, d, e, f) = (
-                var[0][k], var[1][k], var[2][k], var[3][k], var[4][k], var[5][k],
-            );
-            let i00 = d * f - e * e;
-            let i01 = c * e - b * f;
-            let i02 = b * e - c * d;
-            let i11 = a * f - c * c;
-            let i12 = b * c - a * e;
-            let i22 = a * d - b * b;
-            let det = a * i00 + b * i01 + c * i02;
-            [i00, i01, i02, i11, i12, i22].map(|v| v / det)
-        })
-        .collect();
-    for p in fields.iter_mut() {
-        let mp = box_mean(p, w, h, r);
-        let cov: Vec<Vec<f32>> = (0..3)
-            .map(|c| {
-                let m = box_mean(&prod(&ch[c], p), w, h, r);
-                (0..n).map(|k| m[k] - mean[c][k] * mp[k]).collect()
-            })
-            .collect();
-        let mut a = vec![vec![0f32; n]; 3];
-        let mut b = vec![0f32; n];
-        for k in 0..n {
-            let m = inv[k];
-            let cv = [cov[0][k], cov[1][k], cov[2][k]];
-            let av = [
-                m[0] * cv[0] + m[1] * cv[1] + m[2] * cv[2],
-                m[1] * cv[0] + m[3] * cv[1] + m[4] * cv[2],
-                m[2] * cv[0] + m[4] * cv[1] + m[5] * cv[2],
-            ];
-            for c in 0..3 {
-                a[c][k] = av[c];
-            }
-            b[k] = mp[k] - av[0] * mean[0][k] - av[1] * mean[1][k] - av[2] * mean[2][k];
-        }
-        let ma: Vec<Vec<f32>> = a.iter().map(|x| box_mean(x, w, h, r)).collect();
-        let mb = box_mean(&b, w, h, r);
-        for k in 0..n {
-            p[k] = ma[0][k] * ch[0][k] + ma[1][k] * ch[1][k] + ma[2][k] * ch[2][k] + mb[k];
-        }
-    }
-}
-
 /// Ausgleich dunkler Stellen: Wie viel heller ein typisch beleuchteter Teil
 /// des Bildes ist als die Umgebung dieses Pixels (stark geglättet), gedämpft.
 fn compensation(img: &ImageF32) -> Vec<f32> {
@@ -409,22 +321,6 @@ mod tests {
         let (fe, se) = focal_shift(&points, &mask, w, h);
         assert!((fe - f).abs() < 0.02, "Brennweite {fe}");
         assert!((se - shift).abs() < 0.02, "Verschiebung {se}");
-    }
-
-    #[test]
-    fn guided_filter_follows_the_edges_of_the_guide() {
-        // Führung: links dunkel, rechts hell; Feld: weiche Stufe daneben
-        let (w, h) = (40, 20);
-        let guide = ImageF32::from_fn(w, h, |x, _| if x < 20 { [0.1; 3] } else { [0.9; 3] });
-        let mut f = vec![
-            (0..w * h)
-                .map(|i| ((i % w) as f32 - 14.0).clamp(0.0, 12.0) / 12.0)
-                .collect::<Vec<f32>>(),
-        ];
-        guided(&guide, &mut f, 4, 1e-3);
-        let at = |x: usize| f[0][10 * w + x];
-        // Die Stufe sitzt danach an der Kante der Führung
-        assert!(at(17) < 0.3 && at(22) > 0.7, "{} {}", at(17), at(22));
     }
 
     #[test]

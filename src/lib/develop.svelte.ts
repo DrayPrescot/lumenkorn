@@ -344,7 +344,12 @@ class Develop {
       const p = { ...clone(DEFAULT_PARAMS), ...(info.params ?? {}) };
       p.masks = (p.masks ?? []).map((m) => ({ ...m, adjust: { ...NEUTRAL_LOCAL, ...m.adjust } }));
       p.repairs = (p.repairs ?? []).map((r) => ({ ...r, result: r.result ?? null, resultKey: r.resultKey ?? null }));
-      p.relight = { ...DEFAULT_PARAMS.relight, ...p.relight, lights: p.relight?.lights ?? [] };
+      // Lampen aus älteren Fassungen ohne Schalter werfen Schatten (wie im Backend)
+      p.relight = {
+        ...DEFAULT_PARAMS.relight,
+        ...p.relight,
+        lights: (p.relight?.lights ?? []).map((l) => ({ ...l, shadows: l.shadows ?? true })),
+      };
       this.params = p;
       this.#paramsFor = id;
       const json = JSON.stringify(p);
@@ -1048,6 +1053,7 @@ class Develop {
       power: 0,
       kelvin: 5500,
       softness: 30,
+      shadows: true,
     };
     lights.push(light);
     this.activeLight = lights.length - 1;

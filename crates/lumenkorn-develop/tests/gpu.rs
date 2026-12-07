@@ -39,7 +39,8 @@ fn geo_map() -> GeoMap {
             } else if u + v < 0.4 {
                 ([0.0, 0.0, -1.0], lumenkorn_develop::relight::FAR)
             } else {
-                ([0.2, -0.1, -0.97], 6.0 + 2.0 * u)
+                // Wand knapp hinter der Kugel: Sie fängt deren Schatten
+                ([0.2, -0.1, -0.97], 2.1 + 0.3 * u)
             };
             let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
             let e = oct_encode(n.map(|c| c / l));
@@ -92,9 +93,9 @@ fn gpu_or_skip() -> Option<&'static gpu::Gpu> {
     }
 }
 
-fn cases() -> Vec<(&'static str, DevelopParams)> {
-    let d = DevelopParams::default;
-    let relight = Relight {
+/// Zwei Lampen auf der Kugel aus [`geo_map`], beide mit Schatten.
+fn relight_case() -> Relight {
+    Relight {
         map: Some("flaeche".into()),
         focal: 0.9,
         ambient: -1.2,
@@ -124,7 +125,12 @@ fn cases() -> Vec<(&'static str, DevelopParams)> {
                 ..Default::default()
             },
         ],
-    };
+    }
+}
+
+fn cases() -> Vec<(&'static str, DevelopParams)> {
+    let d = DevelopParams::default;
+    let relight = relight_case();
     let linear = MaskLayer {
         shapes: vec![MaskShape::Linear {
             x0: 0.5,
@@ -465,6 +471,23 @@ fn cases() -> Vec<(&'static str, DevelopParams)> {
             },
         ),
     ]
+}
+
+/// Der Testfall „Neubelichtung“ prüft die Schatten nur, wenn es welche gibt.
+#[test]
+fn relight_case_casts_shadows() {
+    let s =
+        lumenkorn_develop::relight::setup(&relight_case(), &Arc::new(geo_map()), 301, 203).unwrap();
+    assert_eq!(s.shadows.len(), 2);
+    for f in &s.shadows {
+        let lo = f.iter().copied().fold(1.0, f32::min);
+        let lit = f.iter().filter(|&&v| v > 0.9).count();
+        assert!(
+            lo < 0.3 && lit > f.len() / 4,
+            "min {lo}, hell {lit} von {}",
+            f.len()
+        );
+    }
 }
 
 #[test]

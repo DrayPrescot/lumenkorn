@@ -22,6 +22,8 @@ export default {
   "Noch keine Lampe – „Vorhandenes Licht“ dunkelt das Foto ab, mit „Lampe“ kommt neues Licht dazu.": "No light yet – “Existing light” darkens the photo, “Light” adds new light.",
   "Abstand": "Distance",
   "Weichheit": "Softness",
+  "Was zwischen Lampe und Fläche steht, wirft einen Schatten. Mehr Weichheit macht seinen Rand weicher.": "Whatever stands between the light and a surface casts a shadow. More softness gives it a softer edge.",
+  "Schatten werfen": "Cast shadows",
   "Auf dem Bild: den Kreis ziehen, um die Lampe zu bewegen, das Kreuz für den beleuchteten Punkt. Ein negativer Abstand stellt die Lampe hinter das Motiv (Gegenlicht).": "On the image: drag the circle to move the light, the cross for the point it lights. A negative distance puts the light behind the subject (backlight).",
   "Wähle eine Lampe, um sie einzustellen.": "Select a light to adjust it.",
   "Nötig, wenn sich das Foto darunter geändert hat, etwa durch die Objektivkorrektur": "Needed when the photo underneath has changed, for example through lens correction",

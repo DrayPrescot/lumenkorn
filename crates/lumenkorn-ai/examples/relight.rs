@@ -12,9 +12,17 @@
 //! `app` rechnet wie die App (`surface::Surface`, Karte als PNG und zurück,
 //! Pipeline auf der CPU): Foto | Lampe l auf Ziel z | dazu Gegenlicht g | warm und weich;
 //! mit `RL_DEBUG=1` dazu Tiefe und Verstärkung der warmen Lampe, Werte an einigen Punkten.
+//!
+//!     … --example relight -- shadow <moge.onnx> <ausgabe> <foto[:ausrichtung]@zx,zy@lx,ly[@abstand]>…
+//!
+//! `shadow` (Schlagschatten wie in der App): eine Lampe, oben Foto | ohne Schatten |
+//! mit Schatten | Sichtbarkeit der Lampe, unten dieselben um das Ziel vergrößert.
+//! Stellschrauben `RL_EV`, `RL_AMB`, `RL_SOFT`, `RL_DIST` (Standard für den
+//! Abstand), `RL_CROP` (Ausschnitt).
 
 use image::{Rgb, RgbImage};
 use lumenkorn_ai::runtime;
+use lumenkorn_develop::guided::guided;
 use lumenkorn_develop::relight::GeoMap;
 use lumenkorn_develop::{
     DevelopParams, GrayMask, ImageF32, Light, MaskSource, Relight, RenderOptions, Source, render,
@@ -428,98 +436,6 @@ fn blur(v: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
     out
 }
 
-/// Mittelwert über ein Fenster (2r+1)² mit Summentabelle, am Rand verkleinert.
-fn boxf(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
-    let mut s = vec![0f64; (w + 1) * (h + 1)];
-    for y in 0..h {
-        let mut row = 0f64;
-        for x in 0..w {
-            row += v[y * w + x] as f64;
-            s[(y + 1) * (w + 1) + x + 1] = s[y * (w + 1) + x + 1] + row;
-        }
-    }
-    let mut out = vec![0f32; w * h];
-    for y in 0..h {
-        let (y0, y1) = (y.saturating_sub(r), (y + r + 1).min(h));
-        for x in 0..w {
-            let (x0, x1) = (x.saturating_sub(r), (x + r + 1).min(w));
-            let sum = s[y1 * (w + 1) + x1] - s[y0 * (w + 1) + x1] - s[y1 * (w + 1) + x0]
-                + s[y0 * (w + 1) + x0];
-            out[y * w + x] = (sum / ((y1 - y0) * (x1 - x0)) as f64) as f32;
-        }
-    }
-    out
-}
-
-/// Geführter Filter (He et al.) mit dem Farbbild als Führung: richtet die
-/// Felder an den Kanten des Fotos aus.
-fn guided(guide: &ImageF32, fields: &mut [Vec<f32>], r: usize, eps: f32) {
-    let (w, h) = (guide.width, guide.height);
-    let ch: Vec<Vec<f32>> = (0..3)
-        .map(|c| guide.data.iter().map(|p| p[c]).collect())
-        .collect();
-    let mean: Vec<Vec<f32>> = ch.iter().map(|c| boxf(c, w, h, r)).collect();
-    let prod = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).collect::<Vec<f32>>();
-    let mut var = Vec::new();
-    for (i, j) in [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)] {
-        let m = boxf(&prod(&ch[i], &ch[j]), w, h, r);
-        var.push(
-            m.iter()
-                .enumerate()
-                .map(|(k, v)| v - mean[i][k] * mean[j][k] + if i == j { eps } else { 0.0 })
-                .collect::<Vec<f32>>(),
-        );
-    }
-    // Inverse der 3×3-Kovarianz je Pixel
-    let inv: Vec<[f32; 6]> = (0..w * h)
-        .map(|k| {
-            let (a, b, c, d, e, f) = (
-                var[0][k], var[1][k], var[2][k], var[3][k], var[4][k], var[5][k],
-            );
-            let i00 = d * f - e * e;
-            let i01 = c * e - b * f;
-            let i02 = b * e - c * d;
-            let i11 = a * f - c * c;
-            let i12 = b * c - a * e;
-            let i22 = a * d - b * b;
-            let det = a * i00 + b * i01 + c * i02;
-            [i00, i01, i02, i11, i12, i22].map(|v| v / det)
-        })
-        .collect();
-    for p in fields.iter_mut() {
-        let mp = boxf(p, w, h, r);
-        let cov: Vec<Vec<f32>> = (0..3)
-            .map(|c| {
-                boxf(&prod(&ch[c], p), w, h, r)
-                    .iter()
-                    .enumerate()
-                    .map(|(k, v)| v - mean[c][k] * mp[k])
-                    .collect()
-            })
-            .collect();
-        let mut a = vec![vec![0f32; w * h]; 3];
-        let mut b = vec![0f32; w * h];
-        for k in 0..w * h {
-            let m = inv[k];
-            let cv = [cov[0][k], cov[1][k], cov[2][k]];
-            let av = [
-                m[0] * cv[0] + m[1] * cv[1] + m[2] * cv[2],
-                m[1] * cv[0] + m[3] * cv[1] + m[4] * cv[2],
-                m[2] * cv[0] + m[4] * cv[1] + m[5] * cv[2],
-            ];
-            for c in 0..3 {
-                a[c][k] = av[c];
-            }
-            b[k] = mp[k] - av[0] * mean[0][k] - av[1] * mean[1][k] - av[2] * mean[2][k];
-        }
-        let ma: Vec<Vec<f32>> = a.iter().map(|x| boxf(x, w, h, r)).collect();
-        let mb = boxf(&b, w, h, r);
-        for k in 0..w * h {
-            p[k] = ma[0][k] * ch[0][k] + ma[1][k] * ch[1][k] + ma[2][k] * ch[2][k] + mb[k];
-        }
-    }
-}
-
 fn refine(g: &mut Geo, img: &ImageF32) {
     let r = env_f("RL_GF_R", 8.0) as usize;
     if r == 0 {
@@ -603,6 +519,29 @@ fn relit(
             (lumenkorn_develop::color::linear_to_srgb(v.min(1.0)) * 255.0).round() as u8
         }))
     })
+}
+
+/// Ausschnitt um (cx, cy) (normiert), halbe Kante `r` relativ zur langen Bildkante
+fn crop_at(img: &RgbImage, cx: f32, cy: f32, r: f32) -> RgbImage {
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    let half = r * w.max(h);
+    let x0 = (cx * w - half).clamp(0.0, (w - 2.0 * half).max(0.0));
+    let y0 = (cy * h - half).clamp(0.0, (h - 2.0 * half).max(0.0));
+    let side = (2.0 * half).min(w).min(h);
+    image::imageops::crop_imm(img, x0 as u32, y0 as u32, side as u32, side as u32).to_image()
+}
+
+/// Bilder untereinander
+fn stack(rows: &[RgbImage]) -> RgbImage {
+    let w = rows.iter().map(|r| r.width()).max().unwrap_or(1);
+    let h: u32 = rows.iter().map(|r| r.height() + 4).sum();
+    let mut out = RgbImage::from_pixel(w, h, Rgb([30, 30, 30]));
+    let mut y = 0;
+    for r in rows {
+        image::imageops::replace(&mut out, r, 0, y as i64);
+        y += r.height() + 4;
+    }
+    out
 }
 
 fn sheet(parts: &[RgbImage], height: u32) -> RgbImage {
@@ -792,6 +731,88 @@ fn main() {
                     v.push(gimg);
                 }
                 sheet(&v, 600)
+                    .save(out.join(format!("{name}.jpg")))
+                    .unwrap();
+            }
+        }
+        Some("shadow") => {
+            let sf = lumenkorn_ai::surface::Surface::load(Path::new(&args[1])).expect("MoGe");
+            let out = PathBuf::from(&args[2]);
+            std::fs::create_dir_all(&out).unwrap();
+            for a in &args[3..] {
+                let mut parts = a.split('@');
+                let photo = parts.next().unwrap();
+                let pt = |s: &str| {
+                    let (x, y) = s.split_once(',').unwrap();
+                    [x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap()]
+                };
+                let target = pt(parts.next().expect("@x,y Ziel"));
+                let key = pt(parts.next().expect("@x,y Lampe"));
+                let dist = parts
+                    .next()
+                    .map(|d| d.parse::<f32>().unwrap())
+                    .unwrap_or(env_f("RL_DIST", 0.3));
+                let (name, src) = load_source(photo, 2048);
+                let plain = render(
+                    &src,
+                    &DevelopParams {
+                        lens_correction: false,
+                        ..Default::default()
+                    },
+                );
+                let est = sf.estimate(&plain).expect("Oberfläche");
+                let map = Arc::new(GeoMap::decode(&est.map.encode()).expect("Karte"));
+                let geo = AppGeo(map.clone());
+                let r = |shadows: bool| Relight {
+                    map: Some("karte".into()),
+                    focal: est.focal,
+                    ambient: env_f("RL_AMB", -2.0),
+                    lights: vec![Light {
+                        target_x: target[0],
+                        target_y: target[1],
+                        x: key[0],
+                        y: key[1],
+                        distance: dist,
+                        power: env_f("RL_EV", 1.0),
+                        softness: env_f("RL_SOFT", 30.0),
+                        shadows,
+                        ..Default::default()
+                    }],
+                };
+                let t = std::time::Instant::now();
+                let st = lumenkorn_develop::relight::setup(&r(true), &map, map.width, map.height)
+                    .expect("Lampe");
+                eprintln!(
+                    "{name}: Karte {}×{}, Schatten in {:.2} s",
+                    map.width,
+                    map.height,
+                    t.elapsed().as_secs_f32()
+                );
+                let with = |shadows: bool| {
+                    let opts = RenderOptions {
+                        masks: &geo,
+                        ..Default::default()
+                    };
+                    let p = DevelopParams {
+                        lens_correction: false,
+                        relight: r(shadows),
+                        ..Default::default()
+                    };
+                    lumenkorn_develop::output::to_rgb8(&render_with(&src, &p, &opts))
+                };
+                let [sw, sh] = st.shadow_size.map(|v| v as u32);
+                let vis = &st.shadows[0];
+                let mask = RgbImage::from_fn(sw, sh, |x, y| {
+                    let g = (vis[(y * sw + x) as usize] * 255.0) as u8;
+                    Rgb([g, g, g])
+                });
+                let cr = env_f("RL_CROP", 0.1);
+                let c = |i: &RgbImage| crop_at(i, target[0], target[1], cr);
+                let (none, lit) = (with(false), with(true));
+                let photo_rgb = lumenkorn_develop::output::to_rgb8(&plain);
+                let top = sheet(&[photo_rgb, none.clone(), lit.clone(), mask.clone()], 600);
+                let bottom = sheet(&[c(&none), c(&lit), c(&mask)], 600);
+                stack(&[top, bottom])
                     .save(out.join(format!("{name}.jpg")))
                     .unwrap();
             }

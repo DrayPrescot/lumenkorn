@@ -586,15 +586,21 @@ Gesicht, und dunkelt auf Wunsch das vorhandene Licht ab.
   außerhalb des Bildes stehen. **Abstand** ist die Entfernung vor dem beleuchteten Punkt in Metern;
   ein negativer Abstand stellt die Lampe dahinter, für Gegen- und Kantenlicht.
 - **Stärke** in Blendenstufen, **Farbe** in Kelvin (5500 K ist neutral), **Weichheit** lässt das
-  Licht weiter um Rundungen greifen. **Vorhandenes Licht** dunkelt das Foto ab, damit die neuen Lampen
-  mehr Gewicht bekommen.
+  Licht weiter um Rundungen greifen und macht die Lampe größer, ihre Schatten also weicher.
+  **Vorhandenes Licht** dunkelt das Foto ab, damit die neuen Lampen mehr Gewicht bekommen.
+- **Schatten werfen** (je Lampe, an): Was zwischen Lampe und Fläche steht, wirft einen Schatten, etwa
+  die Nase auf die Wange oder der Kopf auf die Wand dahinter. Von jedem Punkt aus wird der Weg zur
+  Lampe im Bild abgeschritten und mit der Tiefe der Karte verglichen; liegt eine Fläche weniger als
+  etwa 30 cm vor diesem Strahl, verdeckt sie die Lampe. Acht Strahlen über die Fläche der Lampe geben
+  den weichen Rand. Das rechnet die CPU einmal je Lampe in halber Auflösung, ein geführter Filter mit
+  Tiefe und Richtung der Karte als Führung bringt es auf volle Größe. Das Ergebnis wird
+  zwischengespeichert: Wer eine Lampe verschiebt, wartet nur auf deren Schatten (etwa 0,1 s).
 - Gerechnet wird im linearen Licht direkt nach Weißabgleich und Belichtung: Die Helligkeit fällt mit
   dem Quadrat der Entfernung ab, Flächen, die von der Lampe wegzeigen, bleiben dunkel. Lumenkorn hellt
   die vorhandenen Bildpunkte auf; Stellen, die im Foto im Schatten liegen, bekommen dabei mehr
   Verstärkung, sonst bliebe eine Lampe dort fast wirkungslos.
 - Damit der Hintergrund dicht neben einer Person nicht mitleuchtet, richtet ein geführter Filter die
-  Karte an den Kanten des Fotos aus. Schatten, die ein Gegenstand auf einen anderen wirft, entstehen
-  noch nicht.
+  Karte an den Kanten des Fotos aus.
 
 ### Personen
 
@@ -1053,8 +1059,9 @@ Markesteijn-Demosaicing für X-Trans (Frank Markesteijn, über rawler), Oklab/Ok
 Prior (Kaiming He u. a.) als Grundlage für „Dunst entfernen“, Harris-Ecken, BRIEF, RANSAC und
 Hartley-Normierung zum Ausrichten, Laplace-Pyramiden (Burt und Adelson) für Focus Stacking,
 Rückprojektion (Michal Irani und Shmuel Peleg), damit die Super-Auflösung Farben und Helligkeit
-des Originals behält, der geführte Filter (Kaiming He, Jian Sun und Xiaoou Tang) und die Schätzung
-von Brennweite und Tiefenverschiebung aus MoGe für die Neubelichtung.
+des Originals behält, der geführte Filter (Kaiming He, Jian Sun und Xiaoou Tang), die Schätzung
+von Brennweite und Tiefenverschiebung aus MoGe und Interleaved Gradient Noise (Jorge Jimenez) für die
+Schatten der Neubelichtung.
 
 **Zum Entwickeln und Testen:** [TypeScript](https://github.com/microsoft/TypeScript),
 [Vite](https://github.com/vitejs/vite), [svelte-check](https://github.com/sveltejs/language-tools),
@@ -1166,8 +1173,10 @@ npm run tauri android dev
   berechnet.
 - Panoramen über volle 360° gehen noch nicht; Aufnahmen brauchen etwa 20 % Überlappung. Wurde die
   Kamera nicht um den Objektiv-Drehpunkt geschwenkt, zeigen sich im Nahbereich Doppelkonturen.
-- Die Neubelichtung wirft noch keine Schatten von einem Gegenstand auf einen anderen. Kantenlicht von
-  hinten zeigt bei großer Stärke einen schmalen Saum am Umriss.
+- Die Schatten der Neubelichtung sind immer etwas weich und nur so genau wie die Karte: Sie kennt nur
+  die sichtbare Vorderseite der Dinge. Dünne Teile wie eine Gabel werfen ungenaue Schatten, bei weit
+  entfernten Motiven fallen sie kaum auf. Kantenlicht von hinten zeigt bei großer Stärke einen
+  schmalen Saum am Umriss.
 - Zusammenfügen rechnet in voller Auflösung auf der CPU. Eine HDR-Reihe aus drei 24-MP-RAWs braucht
   etwa 1–2 GB Arbeitsspeicher, Panoramen sind auf 150 MP begrenzt.
 

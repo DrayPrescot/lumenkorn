@@ -36,6 +36,7 @@ pub mod exr_io;
 pub mod fsutil;
 pub mod geometry;
 pub mod gpu;
+pub mod guided;
 pub mod i18n;
 mod image_f32;
 pub mod lens;
@@ -85,6 +86,7 @@ pub fn low_memory() -> bool {
 pub fn release_caches() {
     pipeline::release_cache();
     masks::release_cache();
+    relight::release_cache();
     gpu::trim();
 }
 

@@ -20,7 +20,7 @@ struct U {
     out_w: u32, out_h: u32, rot: u32, flip: u32,
     ow: u32, oh: u32, crop_x: u32, crop_y: u32,
     // Neubelichtung (prep): vorhandenes Licht, Brennweite, Zahl der Lampen;
-    // Größe der Oberflächenkarte in mw/mh
+    // Größe der Oberflächenkarte in mw/mh, der Schattenfelder in dw/dh
     rl_amb: f32, rl_focal: f32, rl_n: u32, dehaze: f32,
     haze: f32, haze_lift: f32, curve_mode: u32, _p3: f32,
     // HSL je Farbbereich (−1…1): [0..2) Farbton, [2..4) Sättigung, [4..6) Luminanz
@@ -289,6 +289,28 @@ fn geo_sample(su: f32, sv: f32) -> vec4<f32> {
     return top + (bottom - top) * ty;
 }
 
+// Schattenfeld `slot` (fc, je dw×dh) bilinear wie relight::shadows::sample
+fn shadow_sample(slot: u32, su: f32, sv: f32) -> f32 {
+    let w = u.dw;
+    let h = u.dh;
+    let o = slot * w * h;
+    let fx = clamp(su * f32(w) - 0.5, 0.0, f32(w - 1u));
+    let fy = clamp(sv * f32(h) - 0.5, 0.0, f32(h - 1u));
+    let x0 = u32(fx);
+    let y0 = u32(fy);
+    let x1 = min(x0 + 1u, w - 1u);
+    let y1 = min(y0 + 1u, h - 1u);
+    let tx = fx - f32(x0);
+    let ty = fy - f32(y0);
+    let a = fc[o + y0 * w + x0];
+    let b = fc[o + y0 * w + x1];
+    let c = fc[o + y1 * w + x0];
+    let d = fc[o + y1 * w + x1];
+    let top = a + (b - a) * tx;
+    let bottom = c + (d - c) * tx;
+    return top + (bottom - top) * ty;
+}
+
 fn relight_gain(x: u32, y: u32) -> vec3<f32> {
     let su = (f32(x) + 0.5) / f32(u.w);
     let sv = (f32(y) + 0.5) / f32(u.h);
@@ -307,7 +329,11 @@ fn relight_gain(x: u32, y: u32) -> vec3<f32> {
         let d2 = max(d.x * d.x + d.y * d.y + d.z * d.z, 1e-6);
         let ndl = (n.x * d.x + n.y * d.y + n.z * d.z) / sqrt(d2);
         let wrap = fb[o + 7u];
-        let kk = clamp((ndl + wrap) / (1.0 + wrap), 0.0, 1.0) * min(fb[o + 3u] / d2, FALLOFF_MAX);
+        var kk = clamp((ndl + wrap) / (1.0 + wrap), 0.0, 1.0) * min(fb[o + 3u] / d2, FALLOFF_MAX);
+        let slot = fb[o + 8u];
+        if (slot >= 0.0) {
+            kk = kk * shadow_sample(u32(slot), su, sv);
+        }
         e = e + vec3<f32>(fb[o + 4u], fb[o + 5u], fb[o + 6u]) * kk;
     }
     return vec3<f32>(u.rl_amb) + t.w * e;

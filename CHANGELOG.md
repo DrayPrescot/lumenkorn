@@ -24,7 +24,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
   model MoGe-2 (Microsoft Research, MIT, about 141 MB, downloaded on demand) once to estimate the
   depth and orientation of every surface; the result is stored like an AI mask. Light falls off
   with distance and the angle to the surface, computed in linear light right after white balance
-  and exposure, on the CPU and the GPU. Cast shadows are not computed yet.
+  and exposure, on the CPU and the GPU.
+- Relighting: lights cast shadows, such as the nose onto the cheek or a head onto the wall
+  behind it. A switch per light turns them off, and softness also sets the size of the light
+  and so the edge of the shadow. Shadows are traced once per light on the CPU against the
+  surface map at half resolution, brought to full size with a guided filter and cached, so
+  moving a light only recomputes its own shadow.
 
 ## [1.2.17] – 2026-12-07
 

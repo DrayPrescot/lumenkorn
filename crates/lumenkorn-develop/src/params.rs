@@ -143,8 +143,11 @@ pub struct Light {
     pub power: f32,
     /// Lichtfarbe in Kelvin, 2000…12000; 5500 wirkt neutral
     pub kelvin: f32,
-    /// Weichheit 0…100: Wie weit das Licht um Rundungen herumreicht
+    /// Weichheit 0…100: Wie weit das Licht um Rundungen herumreicht und wie
+    /// groß die Lampe ist (weicher Schattenrand)
     pub softness: f32,
+    /// Wirft Schlagschatten (siehe `relight::shadows`)
+    pub shadows: bool,
 }
 
 impl Default for Light {
@@ -161,6 +164,7 @@ impl Default for Light {
             power: 0.0,
             kelvin: 5500.0,
             softness: 30.0,
+            shadows: true,
         }
     }
 }
@@ -196,6 +200,7 @@ impl Relight {
                     power: c(l.power, -4.0, 4.0, 0.0),
                     kelvin: c(l.kelvin, 2000.0, 12000.0, 5500.0),
                     softness: c(l.softness, 0.0, 100.0, 30.0),
+                    shadows: l.shadows,
                 })
                 .collect(),
         }

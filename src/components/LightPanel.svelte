@@ -160,6 +160,17 @@
           oncommit={() => dev.commit()}
         />
         <Slider label={t("Weichheit")} value={active.softness} min={0} max={100} neutral={30} oninput={(v) => dev.setLight(i, "softness", v)} oncommit={() => dev.commit()} />
+        <label class="check" title={t("Was zwischen Lampe und Fläche steht, wirft einen Schatten. Mehr Weichheit macht seinen Rand weicher.")}>
+          <input
+            type="checkbox"
+            checked={active.shadows}
+            onchange={(e) => {
+              dev.setLight(i, "shadows", e.currentTarget.checked);
+              dev.commit();
+            }}
+          />
+          {t("Schatten werfen")}
+        </label>
         <p class="hint">{t("Auf dem Bild: den Kreis ziehen, um die Lampe zu bewegen, das Kreuz für den beleuchteten Punkt. Ein negativer Abstand stellt die Lampe hinter das Motiv (Gegenlicht).")}</p>
       </div>
     {:else if rl.lights.length}
@@ -278,6 +289,15 @@
     margin-top: 10px;
     display: grid;
     gap: 8px;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--step--1);
+  }
+  .check input {
+    accent-color: var(--accent);
   }
   .link {
     margin-top: 6px;

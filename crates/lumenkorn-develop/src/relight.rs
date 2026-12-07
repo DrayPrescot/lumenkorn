@@ -20,8 +20,16 @@
 //!
 //! Kamerakoordinaten: x nach rechts, y nach unten, z vom Betrachter weg (wie
 //! MoGe). Normalen sichtbarer Flächen zeigen zur Kamera (z < 0).
+//!
+//! Schlagschatten (je Lampe abschaltbar) rechnet [`shadows`] einmal je Karte
+//! und Lampe auf der CPU; CPU und GPU lesen dann dasselbe Feld.
 
-use crate::params::Relight;
+mod shadows;
+
+pub use shadows::{SHADOW_EDGE, field_size};
+
+use crate::params::{Light, Relight};
+use std::sync::Arc;
 
 /// Weiter weg als alles Gemessene: Himmel und ungültige Stellen. Dort kommt
 /// kein Licht der Lampen an.
@@ -35,8 +43,8 @@ pub(crate) const FALLOFF_MAX: f32 = 4.0;
 /// Größte Kante einer Oberflächenkarte (Schutz beim Lesen)
 pub const MAX_EDGE: usize = 4096;
 /// Werte je Lampe für CPU und GPU: Lage (xyz), Abstand² zum Ziel, Farbe·Stärke
-/// (rgb), Weichheit
-pub(crate) const LIGHT_FLOATS: usize = 8;
+/// (rgb), Weichheit, Nummer des Schattenfelds (−1 = ohne Schatten)
+pub(crate) const LIGHT_FLOATS: usize = 9;
 
 /// Oberflächenkarte: je Texel Normale (oktaedrisch, siehe [`oct_encode`]),
 /// Entfernung in m und Ausgleich.
@@ -180,6 +188,10 @@ pub struct Setup {
     pub aspect: [f32; 2],
     /// Je Lampe [`LIGHT_FLOATS`] Werte
     pub lights: Vec<f32>,
+    /// Sichtbarkeit je Lampe mit Schatten (0…1), jedes Feld
+    /// `shadow_size[0]`×`shadow_size[1]` über das ganze Bild
+    pub shadows: Vec<Arc<Vec<f32>>>,
+    pub shadow_size: [usize; 2],
 }
 
 /// Punkt im Raum zur normierten Bildstelle (u, v) in Entfernung `z`.
@@ -192,6 +204,11 @@ fn point(u: f32, v: f32, z: f32, focal: f32, aspect: [f32; 2]) -> [f32; 3] {
     ]
 }
 
+/// Verwirft die zwischengespeicherten Schatten.
+pub(crate) fn release_cache() {
+    shadows::release_cache();
+}
+
 /// Farbe einer Lampe bei `kelvin` in einem für 5500 K abgeglichenen Bild,
 /// Helligkeit 1.
 pub fn light_color(kelvin: f32) -> [f32; 3] {
@@ -201,24 +218,47 @@ pub fn light_color(kelvin: f32) -> [f32; 3] {
     c.map(|v| v / y)
 }
 
-/// Bereitet die Lampen vor. `None`, wenn nichts wirkt.
-pub fn setup(r: &Relight, map: &GeoMap, w: usize, h: usize) -> Option<Setup> {
+/// Seitenverhältnis (lange Kante = 1) eines w×h-Bildes
+fn aspect_of(w: usize, h: usize) -> [f32; 2] {
+    let long = w.max(h) as f32;
+    [w as f32 / long, h as f32 / long]
+}
+
+/// Lage der Lampe im Raum und ihr Abstand² zum Ziel.
+fn place(l: &Light, map: &GeoMap, focal: f32, aspect: [f32; 2]) -> ([f32; 3], f32) {
+    // Ziel im Himmel: Lampe in endlicher Entfernung halten
+    let zt = map.depth_at(l.target_x, l.target_y).min(100.0);
+    let pt = point(l.target_x, l.target_y, zt, focal, aspect);
+    // Nicht hinter die Kamera
+    let zl = (zt - l.distance).max(0.05);
+    let pl = point(l.x, l.y, zl, focal, aspect);
+    let d = [0, 1, 2].map(|k| pl[k] - pt[k]);
+    (pl, (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).max(1e-4))
+}
+
+/// Bereitet die Lampen vor. `None`, wenn nichts wirkt. Fehlende Schatten
+/// werden dabei berechnet (siehe [`shadows`]), das dauert je Lampe ~0,1 s.
+pub fn setup(r: &Relight, map: &Arc<GeoMap>, w: usize, h: usize) -> Option<Setup> {
     if !r.is_active() || w == 0 || h == 0 {
         return None;
     }
-    let long = w.max(h) as f32;
-    let aspect = [w as f32 / long, h as f32 / long];
+    let aspect = aspect_of(w, h);
     let focal = r.focal;
+    let (sw, sh) = field_size(map);
     let mut lights = Vec::new();
+    let mut shadows = Vec::new();
     for l in r.lights.iter().filter(|l| l.enabled) {
-        // Ziel im Himmel: Lampe in endlicher Entfernung halten
-        let zt = map.depth_at(l.target_x, l.target_y).min(100.0);
-        let pt = point(l.target_x, l.target_y, zt, focal, aspect);
-        // Nicht hinter die Kamera
-        let zl = (zt - l.distance).max(0.05);
-        let pl = point(l.x, l.y, zl, focal, aspect);
-        let d = [0, 1, 2].map(|k| pl[k] - pt[k]);
-        let refd2 = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).max(1e-4);
+        let (pl, refd2) = place(l, map, focal, aspect);
+        let slot = if l.shadows {
+            // In den Maßen der Karte: Der Schatten hängt so nicht von der
+            // Größe des Bildes ab (Vorschau, Export)
+            let (pm, d2) = place(l, map, focal, aspect_of(map.width, map.height));
+            let radius = shadows::lamp_radius(l.softness, d2.sqrt());
+            shadows.push(shadows::visibility(map, focal, pm, radius));
+            (shadows.len() - 1) as f32
+        } else {
+            -1.0
+        };
         let power = 2f32.powf(l.power);
         let c = light_color(l.kelvin).map(|v| v * power);
         lights.extend_from_slice(&[
@@ -230,6 +270,7 @@ pub fn setup(r: &Relight, map: &GeoMap, w: usize, h: usize) -> Option<Setup> {
             c[1],
             c[2],
             l.softness / 100.0,
+            slot,
         ]);
     }
     Some(Setup {
@@ -237,6 +278,8 @@ pub fn setup(r: &Relight, map: &GeoMap, w: usize, h: usize) -> Option<Setup> {
         focal,
         aspect,
         lights,
+        shadows,
+        shadow_size: [sw, sh],
     })
 }
 
@@ -254,7 +297,11 @@ pub fn gain(s: &Setup, map: &GeoMap, x: usize, y: usize, w: usize, h: usize) -> 
         let d2 = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).max(1e-6);
         let ndl = (n[0] * d[0] + n[1] * d[1] + n[2] * d[2]) / d2.sqrt();
         let wrap = l[7];
-        let k = ((ndl + wrap) / (1.0 + wrap)).clamp(0.0, 1.0) * (l[3] / d2).min(FALLOFF_MAX);
+        let mut k = ((ndl + wrap) / (1.0 + wrap)).clamp(0.0, 1.0) * (l[3] / d2).min(FALLOFF_MAX);
+        if l[8] >= 0.0 {
+            let [sw, sh] = s.shadow_size;
+            k *= shadows::sample(&s.shadows[l[8] as usize], sw, sh, u, v);
+        }
         e[0] += l[4] * k;
         e[1] += l[5] * k;
         e[2] += l[6] * k;
@@ -265,7 +312,6 @@ pub fn gain(s: &Setup, map: &GeoMap, x: usize, y: usize, w: usize, h: usize) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::params::Light;
 
     /// Halbkugel vor einer weit entfernten Wand: Mitte (0,5; 0,5), Radius 0,25
     /// der Bildbreite, in 2 m Entfernung.
@@ -349,7 +395,7 @@ mod tests {
 
     #[test]
     fn lamp_lights_the_facing_side_and_spares_the_background() {
-        let map = dome(200, 200);
+        let map = Arc::new(dome(200, 200));
         let r = lamp_left();
         let s = setup(&r, &map, 400, 400).unwrap();
         let g = |x: usize, y: usize| gain(&s, &map, x, y, 400, 400)[1];
@@ -370,7 +416,7 @@ mod tests {
 
     #[test]
     fn lamp_behind_lights_only_the_rim() {
-        let map = dome(200, 200);
+        let map = Arc::new(dome(200, 200));
         let mut r = lamp_left();
         // Hinten links
         r.lights[0].x = 0.0;

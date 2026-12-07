@@ -217,9 +217,11 @@ the catalog before you let Lumenkorn loose on your whole collection.
 - **Relighting** (Light tab): place up to eight new lights in the photo, such as a warm light
   from the side on a face, and darken the existing light. You drag the light and the point it
   aims at on the image; distance, strength, color temperature and softness are sliders. A
-  negative distance puts the light behind the subject for rim light. The AI model
-  [MoGe-2](https://github.com/microsoft/MoGe) (MIT) estimates the depth and orientation of every
-  surface once per photo.
+  negative distance puts the light behind the subject for rim light. Each light casts shadows,
+  for example from the nose onto the cheek or from a head onto the wall behind it; they can be
+  switched off per light, and softness also sets the size of the light and so the edge of its
+  shadow. The AI model [MoGe-2](https://github.com/microsoft/MoGe) (MIT) estimates the depth and
+  orientation of every surface once per photo.
 - **Super resolution** (photo context menu → “Super resolution…”), like “Enhance → Super
   Resolution” in Lightroom: doubles width and height with the AI model
   [2xNomosUni Compact](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) by Philip Hofmann
@@ -619,7 +621,7 @@ the same time.
 | Noise reduction | DRUNet | Lumenkorn downloads the original PyTorch weights and converts them to ONNX on your machine. The noise level is estimated per brightness and on two scales; color noise gets an extra pass at half resolution. |
 | Super resolution | 2xNomosUni Compact (SRVGGNetCompact) | Lumenkorn downloads the original weights (safetensors, 2.4 MB) and builds the ONNX model on your machine. Tested against SwinIR (three variants), Swin2SR, Real-ESRGAN and SPAN on photos from seven cameras: best perceived quality (LPIPS) at about 1.5 s per 24 MP on a graphics card. It runs in 256-pixel tiles with a mirrored border wider than the network's reach, so there are no seams. Before the model, the linear image is darkened by two stops and sRGB-encoded with a soft shoulder; afterwards the result is shrunk again and the difference to the original is added back, so colors and brightness match the original exactly. |
 | Object removal | LaMa | Each area is cut out with some surroundings, filled and blended back at full resolution. |
-| Relighting | MoGe-2 (ViT-S with normals) | Estimates once per photo, at 1024 px, where each point lies in space and which way its surface faces. On portraits it gave much cleaner surface directions than normals derived from Depth Anything V2. The focal length and depth shift are recovered as in MoGe, then a guided filter aligns depth and normals with the edges of the photo, so the background right next to a person does not light up. Each light adds brightness in linear light with the inverse square of its distance and the angle to the surface; areas that are in shadow in the photo get a stronger gain, otherwise a light would barely show there. Cast shadows are not computed yet. |
+| Relighting | MoGe-2 (ViT-S with normals) | Estimates once per photo, at 1024 px, where each point lies in space and which way its surface faces. On portraits it gave much cleaner surface directions than normals derived from Depth Anything V2. The focal length and depth shift are recovered as in MoGe, then a guided filter aligns depth and normals with the edges of the photo, so the background right next to a person does not light up. Each light adds brightness in linear light with the inverse square of its distance and the angle to the surface; areas that are in shadow in the photo get a stronger gain, otherwise a light would barely show there. Cast shadows: from each point the way to the light is stepped across the image and compared with the depth of the map; a surface that lies in front of this ray by less than an assumed object thickness of 30 cm blocks the light. Eight rays across the area of the light give a soft edge. This runs once per light on the CPU at half the map resolution, a guided filter with the map's depth and normals as guide brings it to full size, and the result is cached, so moving one light only recomputes its own shadow (about 0.1 s). CPU and GPU read the same shadow field. The map only knows the visible front of things: thin objects throw rough shadows, and shadows are always a little soft. |
 | Skin retouch | OWLv2, Selfie Multiclass, Face Mesh | The models outline the facial skin (without eyes, brows, lips, nostrils and hairline). The spots themselves are found without AI: differences of Gaussians in brightness and redness at several sizes, with thresholds taken from the skin's own texture, then a radial profile of each candidate separates blemishes and moles from shadows and pores. A dark spot with a bright spot of similar size right next to it is a raised bump lit from the side and is retouched as one. Each spot is filled with skin texture from a nearby patch that fits its edge, and the color is smoothly matched to the edge. |
 | Faces | YuNet, SFace | YuNet finds faces (also small ones in group photos, by searching in tiles), SFace turns each aligned face into a vector. Similar vectors form a group. |
 
@@ -873,8 +875,9 @@ license only allows non-commercial use.
 - Laplacian pyramids (Burt and Adelson) for focus stacking.
 - Back-projection (Michal Irani and Shmuel Peleg), so that super resolution keeps the colors and
   brightness of the original.
-- The guided filter (Kaiming He, Jian Sun and Xiaoou Tang) and MoGe's recovery of focal length
-  and depth shift, for relighting.
+- The guided filter (Kaiming He, Jian Sun and Xiaoou Tang), MoGe's recovery of focal length
+  and depth shift, and interleaved gradient noise (Jorge Jimenez) for the cast shadows, for
+  relighting.
 
 ### Development and testing
 [TypeScript](https://github.com/microsoft/TypeScript), [Vite](https://github.com/vitejs/vite),

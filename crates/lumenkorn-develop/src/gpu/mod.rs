@@ -105,6 +105,9 @@ pub(crate) fn trim() {
         let mut st = g.lock_state();
         st.sets.clear();
         st.alphas.clear();
+        st.geo = None;
+        st.lights = None;
+        st.shadows = None;
     }
 }
 
@@ -345,6 +348,8 @@ struct State {
     geo: Option<(Arc<GeoMap>, Buffer)>,
     /// Lampen der Neubelichtung (`relight::Setup::lights`) und ihr Puffer
     lights: Option<(Vec<f32>, Buffer)>,
+    /// Schattenfelder der Lampen (`relight::Setup::shadows`), hintereinander
+    shadows: Option<(Vec<Arc<Vec<f32>>>, Buffer)>,
     tick: u64,
 }
 
@@ -714,6 +719,7 @@ impl Gpu {
                 curve: None,
                 geo: None,
                 lights: None,
+                shadows: None,
                 tick: 0,
             }),
         })
@@ -1126,13 +1132,15 @@ impl<'a> Ctx<'a> {
 /// Maskenebene für die GPU: Index, aktiv, Überlagerung gewünscht, Alpha.
 type Layer = (usize, bool, bool, Arc<Vec<f32>>);
 
-/// Neubelichtung für `encode_global`: Karte und Lampen samt ihren Puffern
+/// Neubelichtung für `encode_global`: Karte, Lampen und Schatten samt ihren
+/// Puffern
 #[derive(Clone, Copy)]
 struct Relit<'a, 'b> {
     map: &'b GeoMap,
     setup: &'b crate::relight::Setup,
     geo: &'a Buffer,
     lights: &'a Buffer,
+    shadows: Option<&'a Buffer>,
 }
 
 /// Ausgabegröße und Fenster nach Drehen, Zuschneiden und Ausschnitt.
@@ -1280,6 +1288,7 @@ impl Gpu {
                     setup: s,
                     geo: &geo.1,
                     lights: &lights.1,
+                    shadows: st.shadows.as_ref().map(|(_, b)| b),
                 })
             });
             Self::encode_global(
@@ -1428,10 +1437,29 @@ impl Gpu {
                         .write_buffer(&buf, 0, bytemuck::cast_slice(&data));
                     st.lights = Some((data, buf));
                 }
+                // Schatten: neu hochladen, sobald sich ein Feld ändert (beim
+                // Ziehen einer Lampe je Bild einige MB)
+                let same = |k: &Vec<Arc<Vec<f32>>>| {
+                    k.len() == s.shadows.len()
+                        && k.iter().zip(&s.shadows).all(|(a, b)| Arc::ptr_eq(a, b))
+                };
+                if s.shadows.is_empty() {
+                    st.shadows = None;
+                } else if st.shadows.as_ref().is_none_or(|(k, _)| !same(k)) {
+                    let n: usize = s.shadows.iter().map(|f| f.len()).sum();
+                    let buf = storage(&self.device, "schatten", (n * 4) as u64);
+                    let mut at = 0u64;
+                    for f in &s.shadows {
+                        self.queue.write_buffer(&buf, at, bytemuck::cast_slice(f));
+                        at += (f.len() * 4) as u64;
+                    }
+                    st.shadows = Some((s.shadows.clone(), buf));
+                }
             }
             None => {
                 st.geo = None;
                 st.lights = None;
+                st.shadows = None;
             }
         }
         (si, alpha_idx)
@@ -1477,8 +1505,10 @@ impl Gpu {
             u.rl_amb = r.setup.ambient;
             u.rl_focal = r.setup.focal;
             u.rl_n = (r.setup.lights.len() / crate::relight::LIGHT_FLOATS) as u32;
+            [u.dw, u.dh] = r.setup.shadow_size.map(|v| v as u32);
             b.fa = Some(r.geo);
             b.fb = Some(r.lights);
+            b.fc = r.shadows;
         }
         cx.run(P::Prep, u, b, img2d(w, h));
 
