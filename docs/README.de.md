@@ -298,6 +298,10 @@ Der Reiter **Basis** enthält von oben nach unten:
   einen dramatischen Himmel), und Masken färben das Bild nicht wieder ein. Color Grading wirkt
   danach und tont das Schwarzweißbild, etwa kühle Tiefen und warme Lichter oder Sepia.
 
+- **Histogramm** über den Reglern, mit dem Anteil reiner Schwarztöne und ausgebrannter Lichter.
+  Ein Schalter darunter zeigt stattdessen die **RGB-Parade** wie in DaVinci Resolve: Rot, Grün und
+  Blau nebeneinander, von links nach rechts wie im Bild, unten dunkel, oben hell. So sieht man, wo
+  im Bild ein Farbstich sitzt. Die Wahl bleibt gespeichert.
 - **Weißabgleich:** Bei RAWs Temperatur in Kelvin (2000–25000 K, ausgehend vom
   Kamera-Weißabgleich) und Tönung; bei JPEGs und anderen fertigen Bildern relativ zur Aufnahme.
   „Automatisch“ schätzt die Lichtfarbe und stellt sie neutral.

@@ -179,6 +179,10 @@ the catalog before you let Lumenkorn loose on your whole collection.
 
 ### Develop (non-destructive)
 
+- Above the sliders, a histogram of the preview with the share of pure black and blown
+  highlights. A switch below it shows an **RGB parade** instead, as in DaVinci Resolve: red,
+  green and blue side by side, left to right as in the image, brightness from bottom to top, so a
+  color cast shows where it sits. The choice is remembered.
 - White balance (in Kelvin for RAW files, with **Automatic**), exposure, contrast, highlights, shadows,
   whites, blacks, clarity, dehaze,
   vibrance, saturation and sharpening. **Auto** (`Ctrl+U`) sets the tone sliders for a

@@ -7,6 +7,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Develop: the histogram can switch to an **RGB parade** as in DaVinci Resolve, with red, green
+  and blue side by side (left to right as in the image, brightness bottom to top). The switch
+  sits below the histogram, next to the image size; Lumenkorn remembers the choice. The parade
+  is only computed while it is shown.
 - Portrait retouch: **Remove skin blemishes** in the Repair tab finds pimples, red spots, small
   marks and raised bumps (a light and a dark half side by side) on facial skin and removes them.
   Three levels (Gentle, Normal, Thorough) set how faint a spot may be; Thorough also searches
