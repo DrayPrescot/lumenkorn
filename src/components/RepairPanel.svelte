@@ -1,7 +1,8 @@
 <script lang="ts">
   // Reiter „Reparatur“: Bereiche auswählen (Pinsel, Objekt per Klick, Motiv),
   // mehrere Auswahlen zu einer Reparatur zusammenfassen, erst nach
-  // Bestätigung mit KI füllen.
+  // Bestätigung mit KI füllen. Dazu „Hautunreinheiten entfernen“: findet die
+  // Stellen selbst und bessert sie ohne LaMa aus.
   import { api, type MaskShape, type RepairLayer } from "../lib/api";
   import { describeShape, dev, type NewMaskKind } from "../lib/develop.svelte";
   import { lib } from "../lib/store.svelte";
@@ -19,6 +20,9 @@
   const ready = $derived(!!lib.ai?.repairReady);
   // KI ausgeschaltet: vorhandene Reparaturen bleiben sichtbar, neue gibt es nicht
   const canRun = $derived(ready && lib.aiOn);
+  // Retusche: Gesichter finden die Modelle für Personen, ausgebessert wird ohne LaMa
+  const retouchReady = $derived(segReady && !!lib.ai?.partsReady);
+  let moles = $state(false);
 
   const kinds: { kind: NewMaskKind; label: string; hint: string; ai?: boolean }[] = [
     { kind: "brush", label: t("Pinsel"), hint: t("Bereich übermalen") },
@@ -92,60 +96,88 @@
 
   {#if !lib.aiOn && !repairs.length}
     <p class="empty">{t("Die KI ist in den Einstellungen ausgeschaltet.")}</p>
-  {:else if !ready && lib.aiOn}
-    <p class="empty">
-      {t("Entfernt Störendes – Staubflecken, Leitungen, Passanten – und füllt die Stelle passend aus der Umgebung (LaMa).")}
-      {t("Benötigt einmalig etwa {n} MB.", { n: Math.round((lib.ai?.repairDownloadSize ?? 92.6e6) / 1e6) })}
-    </p>
-    <button class="btn small" disabled={lib.aiPending("repair")} onclick={() => api.aiDownload("repair").then(() => lib.refreshAi())}>
-      {lib.aiDownload?.component === "repair" ? t("Wird geladen …") : lib.aiPending("repair") ? t("Wartet …") : t("Herunterladen")}
-    </button>
-  {:else if repairs.length}
-    <ul class="layers">
-      {#each repairs as r, i (r.id)}
-        {@const st = repairState(r)}
-        <li class:active={dev.activeMask === i} class:off={!r.enabled}>
-          <button
-            class="eye"
-            aria-label={r.enabled ? t("Reparatur ausblenden") : t("Reparatur einblenden")}
-            title={r.enabled ? t("Ausblenden") : t("Einblenden")}
-            disabled={!r.result}
-            onclick={() => { r.enabled = !r.enabled; dev.schedule(); dev.commit(); }}
-          >
-            <span class="dot" class:pending={st !== "done"}></span>
-          </button>
-          {#if renaming === i}
-            <!-- svelte-ignore a11y_autofocus -->
-            <input
-              type="text"
-              value={r.name}
-              autofocus
-              onkeydown={(e) => { e.stopPropagation(); if (e.key === "Enter") e.currentTarget.blur(); }}
-              onblur={(e) => { r.name = e.currentTarget.value.trim() || r.name; renaming = null; dev.commit(); }}
-            />
-          {:else}
-            <button class="name" onclick={() => dev.selectMask(dev.activeMask === i ? null : i)} ondblclick={() => (renaming = i)} title={t("Doppelklick zum Umbenennen")}>
-              {r.name}
-              <span class="state">{st === "new" ? t("Auswahl") : st === "stale" ? t("geändert") : ""}</span>
-            </button>
-          {/if}
-          <button class="icon-btn" aria-label={t("Reparatur löschen")} title={t("Reparatur löschen")} disabled={!!dev.repairing} onclick={() => dev.removeMask(i)}>
-            <Icon name="trash" size={13} />
-          </button>
-        </li>
-      {/each}
-    </ul>
   {:else}
-    <p class="empty">
-      {t("Wähle mit „Neu“ aus, was verschwinden soll. Mehrere Pinselstriche und Objekte lassen sich zu einer Reparatur zusammenfassen; gerechnet wird erst, wenn du „Reparieren“ klickst.")}
-    </p>
+    {#if lib.aiOn}
+      <div class="retouch">
+        {#if dev.repairing?.index === -1}
+          {@const p = dev.repairing}
+          <p class="hint busy">{p.total ? t("Stelle {n} von {total} wird ausgebessert …", { n: Math.min(p.done + 1, p.total), total: p.total }) : t("Gesichter werden gesucht (volle Auflösung) …")}</p>
+          <progress max={p.total || 1} value={p.done}></progress>
+          <button class="btn small" onclick={() => api.repairCancel()}>{t("Abbrechen")}</button>
+        {:else}
+          <button
+            class="btn wide"
+            disabled={!retouchReady || !!dev.repairing}
+            onclick={() => dev.autoRetouch(moles)}
+            title={retouchReady ? t("Findet Pickel, Rötungen und kleine Flecken in der Gesichtshaut und bessert sie aus") : t("Benötigt die KI-Masken (unten links unter „KI“)")}
+          >
+            <Icon name="sparkle" size={12} /> {t("Hautunreinheiten entfernen")}
+          </button>
+          <label class="check" class:off={!retouchReady}>
+            <input type="checkbox" bind:checked={moles} disabled={!retouchReady} />
+            {t("Muttermale auch entfernen")}
+          </label>
+        {/if}
+      </div>
+    {/if}
+
+    {#if !ready && lib.aiOn}
+      <p class="empty">
+        {t("Entfernt Störendes – Staubflecken, Leitungen, Passanten – und füllt die Stelle passend aus der Umgebung (LaMa).")}
+        {t("Benötigt einmalig etwa {n} MB.", { n: Math.round((lib.ai?.repairDownloadSize ?? 92.6e6) / 1e6) })}
+      </p>
+      <button class="btn small" disabled={lib.aiPending("repair")} onclick={() => api.aiDownload("repair").then(() => lib.refreshAi())}>
+        {lib.aiDownload?.component === "repair" ? t("Wird geladen …") : lib.aiPending("repair") ? t("Wartet …") : t("Herunterladen")}
+      </button>
+    {/if}
+
+    {#if repairs.length}
+      <ul class="layers">
+        {#each repairs as r, i (r.id)}
+          {@const st = repairState(r)}
+          <li class:active={dev.activeMask === i} class:off={!r.enabled}>
+            <button
+              class="eye"
+              aria-label={r.enabled ? t("Reparatur ausblenden") : t("Reparatur einblenden")}
+              title={r.enabled ? t("Ausblenden") : t("Einblenden")}
+              disabled={!r.result}
+              onclick={() => { r.enabled = !r.enabled; dev.schedule(); dev.commit(); }}
+            >
+              <span class="dot" class:pending={st !== "done"}></span>
+            </button>
+            {#if renaming === i}
+              <!-- svelte-ignore a11y_autofocus -->
+              <input
+                type="text"
+                value={r.name}
+                autofocus
+                onkeydown={(e) => { e.stopPropagation(); if (e.key === "Enter") e.currentTarget.blur(); }}
+                onblur={(e) => { r.name = e.currentTarget.value.trim() || r.name; renaming = null; dev.commit(); }}
+              />
+            {:else}
+              <button class="name" onclick={() => dev.selectMask(dev.activeMask === i ? null : i)} ondblclick={() => (renaming = i)} title={t("Doppelklick zum Umbenennen")}>
+                {r.name}
+                <span class="state">{st === "new" ? t("Auswahl") : st === "stale" ? t("geändert") : ""}</span>
+              </button>
+            {/if}
+            <button class="icon-btn" aria-label={t("Reparatur löschen")} title={t("Reparatur löschen")} disabled={!!dev.repairing} onclick={() => dev.removeMask(i)}>
+              <Icon name="trash" size={13} />
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {:else if ready}
+      <p class="empty">
+        {t("Wähle mit „Neu“ aus, was verschwinden soll. Mehrere Pinselstriche und Objekte lassen sich zu einer Reparatur zusammenfassen; gerechnet wird erst, wenn du „Reparieren“ klickst.")}
+      </p>
+    {/if}
   {/if}
 
   {#if hint}
     <p class="hint" class:busy={!!dev.maskBusy}>{hint}</p>
   {/if}
 
-  {#if ready && active}
+  {#if active && (ready || active.method === "heal")}
     {@const i = dev.activeMask!}
     {@const st = repairState(active)}
     <div class="detail">
@@ -194,7 +226,7 @@
           class="btn primary wide"
           disabled={!active.shapes.length || st === "done" || !!dev.repairing || !lib.aiOn}
           onclick={() => dev.computeRepair(i)}
-          title={lib.aiOn ? t("Auswahl bestätigen und mit KI füllen") : t("Die KI ist in den Einstellungen ausgeschaltet")}
+          title={!lib.aiOn ? t("Die KI ist in den Einstellungen ausgeschaltet") : active.method === "heal" ? t("Ausgewählte Stellen ausbessern") : t("Auswahl bestätigen und mit KI füllen")}
         >
           {st === "new" ? t("Reparieren") : st === "stale" ? t("Neu berechnen") : t("Repariert")}
         </button>
@@ -420,6 +452,23 @@
   .seg button.on {
     background: var(--raised);
     color: var(--text);
+  }
+  .retouch {
+    margin-top: 10px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+    display: grid;
+    gap: 6px;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--step--1);
+    color: var(--muted);
+  }
+  .check.off {
+    opacity: 0.5;
   }
   progress {
     width: 100%;

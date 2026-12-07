@@ -361,6 +361,20 @@ pub struct RepairLayer {
     /// danach eingesetzt); ältere Flicken stammen aus dem Original. Ohne
     /// Objektivkorrektur werden solche Flicken übersprungen (sie säßen versetzt).
     pub lens: bool,
+    /// Womit gefüllt wird (beim Neuberechnen nach Änderung der Auswahl)
+    pub method: RepairMethod,
+}
+
+/// Wie eine Reparatur gefüllt wird
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum RepairMethod {
+    /// KI (LaMa): auch große Bereiche und Gegenstände
+    #[default]
+    Inpaint,
+    /// Haut ausbessern: Struktur aus der Nähe, Farbe aus dem Rand
+    /// ([`crate::retouch::heal`]), für kleine Flecken
+    Heal,
 }
 
 impl RepairLayer {
@@ -787,6 +801,7 @@ impl DevelopParams {
                     result: r.result.clone().filter(|id| crate::repair::valid_id(id)),
                     result_key: r.result_key.clone(),
                     lens: r.lens,
+                    method: r.method,
                 })
                 .collect(),
         }
@@ -911,6 +926,20 @@ impl DevelopParams {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repair_method_defaults_to_inpaint_and_survives_sanitizing() {
+        let p = DevelopParams::from_json(&serde_json::json!({
+            "repairs": [
+                { "id": "alt", "enabled": true, "shapes": [], "result": "7-rep-1" },
+                { "id": "haut", "enabled": true, "shapes": [], "result": "7-rep-2", "method": "heal" }
+            ]
+        }));
+        let methods: Vec<RepairMethod> = p.repairs.iter().map(|r| r.method).collect();
+        assert_eq!(methods, [RepairMethod::Inpaint, RepairMethod::Heal]);
+        let json = serde_json::to_value(&p.repairs[1]).unwrap();
+        assert_eq!(json["method"], "heal");
+    }
 
     #[test]
     fn transfer_keeps_image_specific_parts() {

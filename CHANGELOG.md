@@ -6,6 +6,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Portrait retouch: **Remove skin blemishes** in the Repair tab finds pimples, red spots and
+  small marks on facial skin and removes them. Moles stay unless “Remove moles too” is on. The
+  spots become a normal repair whose selection you can extend or erase with the brush and
+  recompute. Faces are found with the person mask models (OWLv2, Selfie Multiclass, Face Mesh);
+  eyes, brows, lips, nostrils and the hairline are left out. The spots are filled with skin
+  texture from nearby and the color of their edge, without LaMa, so this works even when LaMa is
+  not installed.
+
 ## [1.2.17] – 2026-12-07
 
 ### Security

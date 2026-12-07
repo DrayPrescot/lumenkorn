@@ -396,6 +396,7 @@ pub fn run() {
             rename::rename_preview,
             repair::repair_cancel,
             repair::repair_compute,
+            repair::retouch_auto,
             settings::app_set_settings,
             settings::app_settings,
             settings::memory_status,

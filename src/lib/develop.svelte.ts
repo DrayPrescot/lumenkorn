@@ -994,7 +994,7 @@ class Develop {
     try {
       // Auf dem Bild, wie es angezeigt wird (mit oder ohne Objektivkorrektur)
       const lens = this.params.lensCorrection && !!this.lensInfo;
-      const result = await api.repairCompute(id, shapes, $state.snapshot(this.params.denoise) as DevelopParams["denoise"], lens);
+      const result = await api.repairCompute(id, shapes, $state.snapshot(this.params.denoise) as DevelopParams["denoise"], lens, r.method ?? "inpaint");
       if (this.imageId !== id) return;
       const cur = this.params.repairs.find((x) => x.id === r.id);
       if (!cur) return;
@@ -1008,6 +1008,50 @@ class Develop {
       this.flush();
     } catch (e) {
       if (!isCanceled(e)) lib.notify(t("Reparatur: {error}", { error: String(e) }), "error");
+    } finally {
+      this.repairing = null;
+    }
+  }
+
+  /** „Hautunreinheiten entfernen“: Gesichter durchsuchen, Stellen ausbessern
+   *  und als eigene Reparatur anlegen (Auswahl lässt sich danach bearbeiten). */
+  async autoRetouch(moles: boolean) {
+    const id = this.imageId;
+    if (id === null || this.repairing) return;
+    this.tool = null;
+    this.repairing = { index: -1, done: 0, total: 0 };
+    try {
+      const lens = this.params.lensCorrection && !!this.lensInfo;
+      const res = await api.retouchAuto(id, $state.snapshot(this.params.denoise) as DevelopParams["denoise"], lens, moles);
+      if (this.imageId !== id) return;
+      if (!res.result) {
+        lib.notify(
+          !res.faces
+            ? t("Kein Gesicht gefunden, das groß genug für die Retusche ist.")
+            : res.moles && !moles
+              ? t("Keine Hautunreinheiten gefunden. Muttermale bleiben, solange „Muttermale auch entfernen“ aus ist.")
+              : t("Keine Hautunreinheiten gefunden."),
+        );
+        return;
+      }
+      const list = this.params.repairs;
+      list.push({
+        id: `r${Date.now().toString(36)}`,
+        name: t("Hautretusche"),
+        enabled: true,
+        shapes: res.shapes,
+        result: res.result,
+        resultKey: this.repairKey(res.shapes),
+        lens,
+        method: "heal",
+      });
+      if (this.editsRepairs) this.activeMask = list.length - 1;
+      this.showOverlay = false;
+      this.schedule();
+      this.commit();
+      this.flush();
+    } catch (e) {
+      if (!isCanceled(e)) lib.notify(t("Retusche: {error}", { error: String(e) }), "error");
     } finally {
       this.repairing = null;
     }

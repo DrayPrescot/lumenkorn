@@ -838,6 +838,7 @@ export const mock = {
         location.reload();
         return out(null);
       case "repair_compute":
+      case "retouch_auto":
         throw t("Reparieren ist nur in der App verfügbar.");
       case "slideshow_video_open":
         throw t("Videos speichern ist nur in der App verfügbar.");

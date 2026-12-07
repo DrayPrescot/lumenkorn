@@ -343,7 +343,7 @@ Der Reiter **Basis** enthält von oben nach unten:
 Weitere Reiter:
 
 - **Masken:** lokale Anpassungen, siehe unten.
-- **Reparatur:** Störendes mit KI entfernen.
+- **Reparatur:** Störendes mit KI entfernen, Hautunreinheiten in Porträts ausbessern.
 - **Zuschnitt:** Zuschneiden mit Drittel-Raster und festen Seitenverhältnissen (Original, 1:1, 4:5,
   3:2, 16:9, per ⇄ hoch oder quer), Geraderichten bis ±45° ohne leere Ecken, mit **Auto**: Lumenkorn
   sucht Horizont und gerade Kanten und schlägt die Korrektur vor. **Perspektive** senkrecht und
@@ -558,6 +558,14 @@ Stelle passend aus dem Bild.
   pixelscharf.
 - Das Ergebnis ist ein Flicken im Datenordner, den die Pipeline direkt nach der Rauschreduzierung
   einsetzt. Reparaturen lassen sich ausblenden, löschen und neu berechnen.
+- **Hautunreinheiten entfernen** sucht in allen Gesichtern Pickel, Rötungen und kleine Flecken und
+  bessert sie aus. Muttermale bleiben, außer **Muttermale auch entfernen** ist an. Die Gesichtshaut
+  liefern die Modelle der Personenmasken (ohne Augen, Brauen, Lippen, Nasenlöcher und Haaransatz).
+  Die Stellen selbst findet Lumenkorn ohne KI: Unterschiede in Helligkeit und Rot gegenüber der
+  Umgebung in mehreren Größen, gemessen an der Unruhe der Haut; ein Profil um jede Stelle trennt
+  Unreinheiten und Muttermale von Schatten und Poren. Gefüllt wird mit Hautstruktur aus der Nähe und
+  der Farbe des Randes, ohne LaMa. Die Stellen landen als Pinselpunkte in einer eigenen Reparatur
+  und lassen sich mit dem Pinsel ergänzen oder wegradieren.
 
 ### Personen
 

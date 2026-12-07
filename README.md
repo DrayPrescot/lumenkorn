@@ -211,6 +211,8 @@ the catalog before you let Lumenkorn loose on your whole collection.
   mammals, reptiles) and any object you click on. Shapes can be added to or subtracted from each
   other ("sky minus church tower").
 - AI noise reduction and AI repair (remove dust, power lines, people, signs).
+- Portrait retouch: one click removes pimples, red spots and, if you want, moles from all faces
+  in the photo. The spots stay editable as a repair selection.
 - **Super resolution** (photo context menu → “Super resolution…”), like “Enhance → Super
   Resolution” in Lightroom: doubles width and height with the AI model
   [2xNomosUni Compact](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) by Philip Hofmann
@@ -609,6 +611,7 @@ the same time.
 | Noise reduction | DRUNet | Lumenkorn downloads the original PyTorch weights and converts them to ONNX on your machine. The noise level is estimated per brightness and on two scales; color noise gets an extra pass at half resolution. |
 | Super resolution | 2xNomosUni Compact (SRVGGNetCompact) | Lumenkorn downloads the original weights (safetensors, 2.4 MB) and builds the ONNX model on your machine. Tested against SwinIR (three variants), Swin2SR, Real-ESRGAN and SPAN on photos from seven cameras: best perceived quality (LPIPS) at about 1.5 s per 24 MP on a graphics card. It runs in 256-pixel tiles with a mirrored border wider than the network's reach, so there are no seams. Before the model, the linear image is darkened by two stops and sRGB-encoded with a soft shoulder; afterwards the result is shrunk again and the difference to the original is added back, so colors and brightness match the original exactly. |
 | Object removal | LaMa | Each area is cut out with some surroundings, filled and blended back at full resolution. |
+| Skin retouch | OWLv2, Selfie Multiclass, Face Mesh | The models outline the facial skin (without eyes, brows, lips, nostrils and hairline). The spots themselves are found without AI: differences of Gaussians in brightness and redness at several sizes, with thresholds taken from the skin's own texture, then a radial profile of each candidate separates blemishes and moles from shadows and pores. Each spot is filled with skin texture from a nearby patch that fits its edge, and the color is smoothly matched to the edge. |
 | Faces | YuNet, SFace | YuNet finds faces (also small ones in group photos, by searching in tiles), SFace turns each aligned face into a vector. Similar vectors form a group. |
 
 Results that are expensive to compute (denoised image, repair patches, AI masks) are stored in

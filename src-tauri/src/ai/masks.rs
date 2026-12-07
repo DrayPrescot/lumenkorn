@@ -193,7 +193,7 @@ pub async fn mask_sky(app: AppHandle, id: i64) -> Result<MaskResult, Error> {
 }
 
 /// Modelle für Personen und Tiere (mit den KI-Masken nachgeladen).
-pub(super) fn parts_needed(state: &AppState) -> Result<(), Error> {
+pub(crate) fn parts_needed(state: &AppState) -> Result<(), Error> {
     masks_needed(state)?;
     if !models::status(&state.data_dir).parts_ready {
         return Err(Error::Invalid(parts::missing_hint().into()));
@@ -267,6 +267,34 @@ pub async fn mask_person(
         store(state, id, "person", &mask)
     })
     .await
+}
+
+/// Gesichtshaut aller Gesichter für die Porträtretusche. `input`: das Foto
+/// verkleinert auf [`parts::PARTS_EDGE`], `full`: Größe des Fotos, in dessen
+/// Pixeln die Ergebnisse liegen.
+pub(crate) fn face_skin(
+    state: &AppState,
+    input: &image::DynamicImage,
+    full: (usize, usize),
+) -> Result<Vec<parts::FaceSkin>, Error> {
+    let owl = owl_model(state)?;
+    let dir = models::masks_dir(&state.data_dir);
+    let seg = lazy_model(state, &state.ai.parts_seg, "Selfie Multiclass", || {
+        parts::PartsSeg::load(&dir.join(parts::SEG_FILE)).map_err(err)
+    })?;
+    let mesh = lazy_model(state, &state.ai.mesh, "Face Mesh", || {
+        parts::FaceMesh::load(&dir.join(parts::MESH_FILE)).map_err(err)
+    })?;
+    let _g = analysis_guard(state, tr_s("Gesichter", "Faces"));
+    let m = parts::PartModels {
+        owl: &owl,
+        seg: &seg,
+        mesh: &mesh,
+        sam: None,
+    };
+    // Eigener Zwischenspeicher: Die Eingabe stammt aus dem Bild in voller
+    // Auflösung (mit Rauschreduzierung), nicht aus der Vorschau der Masken
+    parts::face_skin(input, full, &m, &mut parts::DetectCache::default()).map_err(err)
 }
 
 /// „Tier“: alle Tiere einer Art (Vögel, Säugetiere, Reptilien oder alle)

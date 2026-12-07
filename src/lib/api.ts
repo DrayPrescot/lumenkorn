@@ -711,6 +711,23 @@ export interface RepairLayer {
   resultKey: string | null;
   /** Flicken auf dem objektivkorrigierten Bild berechnet */
   lens?: boolean;
+  /** Womit gefüllt wird: KI (LaMa, Standard) oder Haut ausbessern (Retusche) */
+  method?: RepairMethod;
+}
+
+export type RepairMethod = "inpaint" | "heal";
+
+/** Ergebnis von „Hautunreinheiten entfernen“ */
+export interface RetouchResult {
+  /** Gefundene Gesichter, die groß genug für die Suche sind */
+  faces: number;
+  /** Gefundene Unreinheiten und Muttermale (auch nicht ausgebesserte) */
+  blemishes: number;
+  moles: number;
+  /** Die ausgebesserten Stellen als Auswahl */
+  shapes: MaskShape[];
+  /** ID des Flickens; null, wenn nichts auszubessern war */
+  result: string | null;
 }
 
 export interface MaskResult {
@@ -1354,8 +1371,10 @@ export const api = {
   mergeStart: (kind: MergeKind, ids: number[], options: MergeOptions) =>
     call<void>("merge_start", { kind, ids, options }),
   mergeCancel: () => call<void>("merge_cancel"),
-  repairCompute: (imageId: number, shapes: MaskShape[], denoise: DevelopParams["denoise"], lens: boolean) =>
-    call<string>("repair_compute", { imageId, shapes, denoise, lens }),
+  repairCompute: (imageId: number, shapes: MaskShape[], denoise: DevelopParams["denoise"], lens: boolean, method: RepairMethod = "inpaint") =>
+    call<string>("repair_compute", { imageId, shapes, denoise, lens, method }),
+  retouchAuto: (imageId: number, denoise: DevelopParams["denoise"], lens: boolean, moles: boolean) =>
+    call<RetouchResult>("retouch_auto", { imageId, denoise, lens, moles }),
   repairCancel: () => call<void>("repair_cancel"),
   aiDownload: (component: AiComponent = "clip") => call<void>("ai_download", { component }),
   maskSubject: (id: number) => call<MaskResult>("mask_subject", { id }),

@@ -574,6 +574,10 @@ const OVAL: [usize; 36] = [
     10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
     148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
 ];
+/// Nasenflügel samt Nasenloch, bis zur Falte zur Wange (für die Hautretusche
+/// ausgespart; dunkle Stellen sind dort Form, keine Flecken)
+const NOSE_WING_R: [usize; 11] = [198, 209, 49, 129, 64, 98, 97, 20, 238, 239, 220];
+const NOSE_WING_L: [usize; 11] = [420, 429, 279, 358, 294, 327, 326, 250, 458, 459, 440];
 /// Iris: Mitte und vier Randpunkte je Auge
 const IRIS_R: usize = 468;
 const IRIS_L: usize = 473;
@@ -740,6 +744,26 @@ fn grow(pts: &[[f32; 2]], f: f32) -> Vec<[f32; 2]> {
     ];
     pts.iter()
         .map(|p| [c[0] + (p[0] - c[0]) * f, c[1] + (p[1] - c[1]) * f])
+        .collect()
+}
+
+/// Vieleck um einen festen Abstand nach außen schieben (je Eckpunkt weg vom
+/// Schwerpunkt) – anders als [`grow`] auch bei schmalen Formen wie Augen.
+fn expand(pts: &[[f32; 2]], d: f32) -> Vec<[f32; 2]> {
+    if d == 0.0 {
+        return pts.to_vec();
+    }
+    let n = pts.len().max(1) as f32;
+    let c = [
+        pts.iter().map(|p| p[0]).sum::<f32>() / n,
+        pts.iter().map(|p| p[1]).sum::<f32>() / n,
+    ];
+    pts.iter()
+        .map(|p| {
+            let (dx, dy) = (p[0] - c[0], p[1] - c[1]);
+            let l = (dx * dx + dy * dy).sqrt().max(1e-3);
+            [p[0] + dx / l * d, p[1] + dy / l * d]
+        })
         .collect()
 }
 
@@ -1068,39 +1092,180 @@ fn face_part(
             }
         }
         PersonPart::Face => {
-            // Gesichtshaut aus der Teil-Segmentierung (Haaransatz, Bart),
-            // begrenzt auf das Gesichtsoval; Augen, Brauen, Lippen frei
-            let mut skin = Canvas::new(c.w as u32, c.h as u32);
-            let oval = f.poly(&OVAL);
-            let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-            for p in &oval {
-                x0 = x0.min(p[0]);
-                y0 = y0.min(p[1]);
-                x1 = x1.max(p[0]);
-                y1 = y1.max(p[1]);
-            }
-            let roi = box_roi(&[x0, y0, x1, y1], 1.6);
-            let classes = seg.predict(&roi_crop(img, &roi))?;
-            paste_classes(&mut skin, &roi, &classes, &[C_FACE]);
-            let mut bound = Canvas::new(c.w as u32, c.h as u32);
-            bound.polygon(&grow(&oval, 1.08), true);
-            for (s, b) in skin.v.iter_mut().zip(&bound.v) {
-                *s = s.min(*b);
-            }
-            let pad = 1.0 + 0.04 * (f.size() / 200.0).clamp(0.5, 2.0);
-            for e in &eyes {
-                skin.polygon(&grow(e, 1.25 * pad), false);
-            }
-            skin.polygon(&grow(&f.poly(&BROW_R), 1.15 * pad), false);
-            skin.polygon(&grow(&f.poly(&BROW_L), 1.15 * pad), false);
-            skin.polygon(&grow(&f.poly(&LIPS_OUT), 1.08 * pad), false);
-            for (o, s) in c.v.iter_mut().zip(&skin.v) {
-                *o = o.max(*s);
-            }
+            face_skin_into(c, img, f, &Place::SAME, seg, false)?;
         }
         _ => {}
     }
     Ok(())
+}
+
+/// Wo eine Zeichenfläche im Bild der Modelle liegt: Punkt im Bild × `scale`
+/// − `offset` = Punkt auf der Zeichenfläche. So entsteht die Gesichtshaut für
+/// die Retusche in voller Auflösung, während die Modelle auf dem verkleinerten
+/// Bild rechnen.
+struct Place {
+    scale: f32,
+    offset: [f32; 2],
+}
+
+impl Place {
+    const SAME: Place = Place {
+        scale: 1.0,
+        offset: [0.0, 0.0],
+    };
+    fn point(&self, p: [f32; 2]) -> [f32; 2] {
+        [
+            p[0] * self.scale - self.offset[0],
+            p[1] * self.scale - self.offset[1],
+        ]
+    }
+    fn poly(&self, pts: &[[f32; 2]]) -> Vec<[f32; 2]> {
+        pts.iter().map(|p| self.point(*p)).collect()
+    }
+}
+
+/// Gesichtshaut aus der Teil-Segmentierung (Haaransatz, Bart), begrenzt auf
+/// das Gesichtsoval; Augen, Brauen, Lippen frei. Für die Retusche (`retouch`)
+/// enger: nur innerhalb des Ovals (ohne Ohren, Ohrringe, Haaransatz), mehr Abstand
+/// zu Wimpern und Mundwinkeln, Nasenflügel und Nasenlöcher frei – dort sind dunkle
+/// Stellen Form und Schatten, keine Flecken.
+/// `f` und `img` in Pixeln der Modelle, `c` liegt bei `at`.
+fn face_skin_into(
+    c: &mut Canvas,
+    img: &RgbImage,
+    f: &Face,
+    at: &Place,
+    seg: &PartsSeg,
+    retouch: bool,
+) -> Result<()> {
+    let mut skin = Canvas::new(c.w as u32, c.h as u32);
+    let oval = f.poly(&OVAL);
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for p in &oval {
+        x0 = x0.min(p[0]);
+        y0 = y0.min(p[1]);
+        x1 = x1.max(p[0]);
+        y1 = y1.max(p[1]);
+    }
+    let roi = box_roi(&[x0, y0, x1, y1], 1.6);
+    let classes = seg.predict(&roi_crop(img, &roi))?;
+    let placed = Roi {
+        center: at.point(roi.center),
+        side: roi.side * at.scale,
+        angle: roi.angle,
+    };
+    paste_classes(&mut skin, &placed, &classes, &[C_FACE]);
+    let mut bound = Canvas::new(c.w as u32, c.h as u32);
+    bound.polygon(
+        &at.poly(&grow(&oval, if retouch { 0.95 } else { 1.08 })),
+        true,
+    );
+    for (s, b) in skin.v.iter_mut().zip(&bound.v) {
+        *s = s.min(*b);
+    }
+    let pad = 1.0 + 0.04 * (f.size() / 200.0).clamp(0.5, 2.0);
+    // Retusche: fester Abstand zu Wimpern, Lidschatten und Mundwinkeln
+    let margin = if retouch { 0.03 * f.size() } else { 0.0 };
+    for e in [f.poly(&EYE_R), f.poly(&EYE_L)] {
+        skin.polygon(&at.poly(&expand(&grow(&e, 1.25 * pad), margin)), false);
+    }
+    skin.polygon(&at.poly(&grow(&f.poly(&BROW_R), 1.15 * pad)), false);
+    skin.polygon(&at.poly(&grow(&f.poly(&BROW_L), 1.15 * pad)), false);
+    let lips = expand(&grow(&f.poly(&LIPS_OUT), 1.08 * pad), margin);
+    skin.polygon(&at.poly(&lips), false);
+    if retouch {
+        for n in [&NOSE_WING_R, &NOSE_WING_L] {
+            skin.polygon(&at.poly(&grow(&f.poly(n), 1.15)), false);
+        }
+    }
+    for (o, s) in c.v.iter_mut().zip(&skin.v) {
+        *o = o.max(*s);
+    }
+    Ok(())
+}
+
+// --- Hautretusche ---------------------------------------------------------------
+
+/// Gesichtshaut eines Gesichts in voller Auflösung, für die Hautretusche.
+pub struct FaceSkin {
+    pub region: lumenkorn_develop::retouch::SkinRegion,
+    /// Face-Mesh-Punkte in Pixeln des Fotos in voller Auflösung
+    pub landmarks: Vec<[f32; 2]>,
+}
+
+/// Gesichtshaut aller Gesichter im Foto. `img` ist das Foto, wie es die Modelle
+/// sehen (beliebige Größe, wird wie bei [`person_mask`] auf [`PARTS_EDGE`]
+/// gebracht); `full` die Größe in voller Auflösung, auf die sich das Ergebnis
+/// bezieht (gleiches Seitenverhältnis).
+pub fn face_skin(
+    img: &DynamicImage,
+    full: (usize, usize),
+    m: &PartModels,
+    cache: &mut DetectCache,
+) -> Result<Vec<FaceSkin>> {
+    let rgb = img.to_rgb8();
+    let (mw, mh) = mask_size(rgb.width(), rgb.height());
+    let rgb = if (mw, mh) != rgb.dimensions() {
+        image::imageops::resize(&rgb, mw, mh, FilterType::Triangle)
+    } else {
+        rgb
+    };
+    if cache.person.is_none() {
+        let queries: Vec<String> = PERSON_QUERIES
+            .iter()
+            .chain(FACE_QUERIES.iter())
+            .map(|q| prompt(q))
+            .collect();
+        cache.person = Some(m.owl.detect(&rgb, &queries, 0.05)?);
+    }
+    if cache.faces.is_none() {
+        let dets = cache.person.as_deref().unwrap_or_default();
+        let (fw, fh) = (mw as f32, mh as f32);
+        let boxes: Vec<[f32; 4]> = pick(dets, &[1], &[], &PICK_FACE)
+            .iter()
+            .map(|r| [r[0] * fw, r[1] * fh, r[2] * fw, r[3] * fh])
+            .collect();
+        cache.faces = Some(find_faces(&rgb, &boxes, m.mesh)?);
+    }
+    let scale = full.0 as f32 / mw as f32;
+    let mut out = Vec::new();
+    for f in cache.faces.as_deref().unwrap_or_default() {
+        // Ausschnitt: Gesichtsoval mit etwas Rand, in voller Auflösung
+        let oval = grow(&f.poly(&OVAL), 1.15);
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for p in &oval {
+            x0 = x0.min(p[0] * scale);
+            y0 = y0.min(p[1] * scale);
+            x1 = x1.max(p[0] * scale);
+            y1 = y1.max(p[1] * scale);
+        }
+        let x0 = (x0.floor().max(0.0) as usize).min(full.0);
+        let y0 = (y0.floor().max(0.0) as usize).min(full.1);
+        let x1 = (x1.ceil().max(0.0) as usize).min(full.0);
+        let y1 = (y1.ceil().max(0.0) as usize).min(full.1);
+        if x1 <= x0 + 8 || y1 <= y0 + 8 {
+            continue;
+        }
+        let (w, h) = (x1 - x0, y1 - y0);
+        let at = Place {
+            scale,
+            offset: [x0 as f32, y0 as f32],
+        };
+        let mut c = Canvas::new(w as u32, h as u32);
+        face_skin_into(&mut c, &rgb, f, &at, m.seg, true)?;
+        out.push(FaceSkin {
+            region: lumenkorn_develop::retouch::SkinRegion {
+                x: x0,
+                y: y0,
+                width: w,
+                height: h,
+                skin: c.v,
+                face_size: f.size() * scale,
+            },
+            landmarks: f.pts.iter().map(|p| [p[0] * scale, p[1] * scale]).collect(),
+        });
+    }
+    Ok(out)
 }
 
 // --- Tiere ----------------------------------------------------------------------
