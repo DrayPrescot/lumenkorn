@@ -30,6 +30,50 @@ mod content_update_tests {
         assert_eq!(n, 1);
     }
 
+    /// Kandidaten zum Entfernen: nur fehlende Fotos, ohne gesichertes Original
+    /// (die Sicherung läge sonst unsichtbar im Ordner „Original“) und ohne
+    /// laufendes Archivieren
+    #[test]
+    fn vanished_before_skips_saved_originals_and_running_archives() {
+        let mut cat = Catalog::open_in_memory().unwrap();
+        let ids = tests_support::insert_dummy_images(&mut cat, 4);
+        cat.with_tx(|tx| {
+            for id in &ids[..3] {
+                Catalog::set_missing(tx, *id, true)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        cat.conn
+            .execute(
+                "INSERT INTO originals (image_id, path, created_at)
+                 VALUES (?1, '/tmp/lumenkorn-test/Original/bild1.jpg', 0)",
+                [ids[1]],
+            )
+            .unwrap();
+        cat.conn
+            .execute(
+                "INSERT INTO archived (image_id, original_path, original_ext, original_kind,
+                                       original_size, original_mtime, original_hash, size,
+                                       pending, created_at)
+                 VALUES (?1, '/tmp/lumenkorn-test/bild2.nef', 'nef', 'raw', 1, 0, 'h', 1, 1, 0)",
+                [ids[2]],
+            )
+            .unwrap();
+        let found = |cat: &Catalog| -> Vec<i64> {
+            cat.vanished_before(now())
+                .unwrap()
+                .into_iter()
+                .map(|v| v.0)
+                .collect()
+        };
+        assert_eq!(found(&cat), [ids[0]]);
+        // Wieder da: kein Kandidat mehr
+        cat.with_tx(|tx| Catalog::set_missing(tx, ids[0], false))
+            .unwrap();
+        assert!(found(&cat).is_empty());
+    }
+
     fn changed(id_path: &str, root_id: i64, mtime: i64, hash: &str) -> NewImage {
         NewImage {
             root_id,
@@ -401,10 +445,34 @@ mod search_tests {
                 },
             )
         })
+        .map(|moved| assert!(moved))
         .unwrap();
         exact(&cat, "move_image");
         cat.forget_images(&[a]).unwrap();
         exact(&cat, "forget_images");
+        // Ein entferntes Foto lässt sich nicht mehr verschieben: Der Scan nimmt
+        // die Datei dann als neues Foto auf
+        let moved = cat
+            .with_tx(|tx| {
+                Catalog::move_image(
+                    tx,
+                    a,
+                    &NewImage {
+                        root_id: root,
+                        path: "/x/Lofoten/weg.jpg".into(),
+                        dir: "/x/Lofoten".into(),
+                        file_name: "weg.jpg".into(),
+                        ext: "jpg".into(),
+                        kind: ImageKind::Raster,
+                        size: 1,
+                        mtime: 1,
+                        quick_hash: "w".into(),
+                        meta: Default::default(),
+                    },
+                )
+            })
+            .unwrap();
+        assert!(!moved);
         assert_eq!(hits(&cat, "z6"), vec![b]);
         assert_eq!(hits(&cat, "neu"), vec![c]);
         cat.remove_root(root).unwrap();
@@ -492,6 +560,9 @@ mod migration_tests {
     const UNDO_V28: &str = "DROP INDEX images_path_nocase;";
     const UNDO_V29: &str = "DROP TABLE originals;";
     const UNDO_V32: &str = "DROP TABLE archived;";
+    /// Stand vor v33: ohne Zeitpunkt, seit dem eine Datei fehlt
+    const UNDO_V33: &str =
+        "DROP INDEX images_missing; ALTER TABLE images DROP COLUMN missing_since;";
 
     const UNDO_V24: &str = "DROP TRIGGER search_meta_ins; DROP TRIGGER search_meta_upd;
         DROP TRIGGER search_meta_del; DROP VIEW search_source; DROP TABLE image_meta;
@@ -577,7 +648,7 @@ mod migration_tests {
             cat.conn
                 .execute_batch(&format!(
                     // Stand vor v9 (und damit auch vor v10, v11) nachstellen
-                    "UPDATE images SET thumb_state = 1; {UNDO_V32} {UNDO_V29} {UNDO_V28} {UNDO_V27} {UNDO_V26} {UNDO_V24} {UNDO_V22} {UNDO_V21} {UNDO_V11}
+                    "UPDATE images SET thumb_state = 1; {UNDO_V33} {UNDO_V32} {UNDO_V29} {UNDO_V28} {UNDO_V27} {UNDO_V26} {UNDO_V24} {UNDO_V22} {UNDO_V21} {UNDO_V11}
                      DROP TRIGGER face_id_floor_del; DROP TABLE face_id_floor;
                      PRAGMA user_version = 8;"
                 ))
@@ -633,6 +704,34 @@ mod migration_tests {
             ids.iter().map(|i| state(*i)).collect::<Vec<_>>(),
             [0, 1, 0, 1]
         );
+    }
+
+    /// v33: Für schon fehlende Fotos beginnt die Frist bis zum Entfernen jetzt,
+    /// vorhandene bekommen keinen Zeitpunkt
+    #[test]
+    fn v33_starts_the_grace_period_for_missing_photos() {
+        let mut cat = Catalog::open_in_memory().unwrap();
+        let ids = tests_support::insert_dummy_images(&mut cat, 2);
+        cat.conn.execute_batch(UNDO_V33).unwrap();
+        cat.conn
+            .execute("UPDATE images SET missing = 1 WHERE id = ?1", [ids[0]])
+            .unwrap();
+        let before = now();
+        cat.conn.execute_batch(MIGRATIONS[32]).unwrap();
+        let since = |id: i64| -> Option<i64> {
+            cat.conn
+                .query_row(
+                    "SELECT missing_since FROM images WHERE id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert!(since(ids[0]).is_some_and(|s| (before..=now()).contains(&s)));
+        assert_eq!(since(ids[1]), None);
+        // Erst nach Ablauf der Frist ein Kandidat zum Entfernen
+        assert!(cat.vanished_before(before - 1).unwrap().is_empty());
+        assert_eq!(cat.vanished_before(now()).unwrap()[0].0, ids[0]);
     }
 
     /// Katalog einer neueren Version: eigener Fehler (die App bietet dann das
@@ -924,7 +1023,7 @@ mod migration_tests {
             // Zustand vor v10 nachstellen: höchste ID bereits im Bestand
             cat.conn
                 .execute_batch(&format!(
-                    "{UNDO_V32} {UNDO_V29} {UNDO_V28} {UNDO_V27} {UNDO_V26} {UNDO_V24} {UNDO_V22} {UNDO_V21} {UNDO_V11} DROP TRIGGER face_id_floor_del; DROP TABLE face_id_floor;
+                    "{UNDO_V33} {UNDO_V32} {UNDO_V29} {UNDO_V28} {UNDO_V27} {UNDO_V26} {UNDO_V24} {UNDO_V22} {UNDO_V21} {UNDO_V11} DROP TRIGGER face_id_floor_del; DROP TABLE face_id_floor;
                      PRAGMA user_version = 9;"
                 ))
                 .unwrap();

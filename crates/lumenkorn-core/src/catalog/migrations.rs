@@ -360,6 +360,14 @@ pub(super) const MIGRATIONS: &[&str] = &[
         created_at      INTEGER NOT NULL
     );
     CREATE INDEX archived_pending ON archived(pending) WHERE pending = 1;",
+    // v33: Seit wann die Datei eines Fotos fehlt (`missing = 1`). Nach
+    // `scanner::MISSING_GRACE` nimmt der Hausmeister das Foto ganz aus dem
+    // Katalog (`scanner::forget_vanished`). Für schon fehlende Fotos beginnt die
+    // Frist jetzt. Der Teilindex hält die wenigen fehlenden Fotos bereit, die
+    // Personenansicht schließt sie bei jeder Abfrage aus.
+    "ALTER TABLE images ADD COLUMN missing_since INTEGER;
+    UPDATE images SET missing_since = CAST(strftime('%s', 'now') AS INTEGER) WHERE missing = 1;
+    CREATE INDEX images_missing ON images(missing_since) WHERE missing = 1;",
 ];
 
 /// v24: Metadaten, die der Nutzer geändert hat (`imagemeta.rs`). Ein Eintrag

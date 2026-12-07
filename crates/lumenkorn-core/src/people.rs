@@ -116,6 +116,10 @@ fn match_kept_faces(kept: &[KeptFace], faces: &[NewFace]) -> Vec<Option<usize>> 
     out
 }
 
+/// Bedingung für Gesichter auf Fotos, deren Datei da ist (Alias `f`). Fehlende
+/// Fotos sind wenige; die Liste kommt einmal je Abfrage aus `images_missing`.
+const ON_PRESENT_PHOTO: &str = "f.image_id NOT IN (SELECT id FROM images WHERE missing = 1)";
+
 /// Spalten für [`face_from_row`]; Bedingung und Sortierung hängt der Aufrufer an.
 const FACE_SELECT: &str =
     "SELECT f.id, f.image_id, f.x, f.y, f.w, f.h, f.score, f.person_id, p.name, f.confirmed
@@ -275,12 +279,14 @@ impl Catalog {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
-    /// (analysiert, gesamt, Gesichter)
+    /// (analysiert, gesamt, Gesichter) – nur Fotos, deren Datei da ist
     pub fn face_counts(&self) -> Result<(i64, i64, i64)> {
         Ok(self.conn.query_row(
-            "SELECT COALESCE(SUM(face_state != 0), 0), COUNT(*),
-                    (SELECT COUNT(*) FROM faces WHERE hidden = 0)
-             FROM images WHERE missing = 0",
+            &format!(
+                "SELECT COALESCE(SUM(face_state != 0), 0), COUNT(*),
+                        (SELECT COUNT(*) FROM faces f WHERE f.hidden = 0 AND {ON_PRESENT_PHOTO})
+                 FROM images WHERE missing = 0"
+            ),
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?)
@@ -502,18 +508,22 @@ impl Catalog {
 
     // --- Abfragen ------------------------------------------------------------
 
-    /// Benannte Personen (alphabetisch), dann Gruppen (größte zuerst).
+    /// Benannte Personen (alphabetisch), dann Gruppen (größte zuerst). Gesichter
+    /// auf Fotos, deren Datei fehlt, zählen nicht; wer nur auf solchen zu sehen
+    /// ist, fehlt in der Liste.
     pub fn list_people(&self) -> Result<Vec<Person>> {
-        let mut st = self.conn.prepare(
+        let mut st = self.conn.prepare(&format!(
             "SELECT p.id, p.name,
                     COUNT(f.id), COALESCE(SUM(f.confirmed = 0), 0), COUNT(DISTINCT f.image_id),
-                    (SELECT f2.id FROM faces f2 WHERE f2.person_id = p.id AND f2.hidden = 0
-                     ORDER BY f2.confirmed DESC, f2.w * f2.h * f2.score DESC LIMIT 1),
+                    (SELECT f.id FROM faces f WHERE f.person_id = p.id AND f.hidden = 0
+                       AND {ON_PRESENT_PHOTO}
+                     ORDER BY f.confirmed DESC, f.w * f.h * f.score DESC LIMIT 1),
                     p.group_id
              FROM persons p JOIN faces f ON f.person_id = p.id AND f.hidden = 0
+             WHERE {ON_PRESENT_PHOTO}
              GROUP BY p.id
-             ORDER BY p.name IS NULL, p.name COLLATE NOCASE, COUNT(f.id) DESC",
-        )?;
+             ORDER BY p.name IS NULL, p.name COLLATE NOCASE, COUNT(f.id) DESC"
+        ))?;
         let rows = st.query_map([], |r| {
             Ok(Person {
                 id: r.get(0)?,
@@ -558,8 +568,12 @@ impl Catalog {
         self.faces_where("f.image_id = ?1", image_id)
     }
 
+    /// Gesichter einer Person (ohne die auf Fotos, deren Datei fehlt)
     pub fn person_faces(&self, person_id: i64) -> Result<Vec<FaceInfo>> {
-        self.faces_where("f.person_id = ?1", person_id)
+        self.faces_where(
+            &format!("f.person_id = ?1 AND {ON_PRESENT_PHOTO}"),
+            person_id,
+        )
     }
 
     /// Sichtbare Gesichter mehrerer Fotos (für Änderungen an einer Auswahl).
@@ -1065,6 +1079,42 @@ mod tests {
         let (done, total, faces) = cat.face_counts().unwrap();
         assert_eq!((done, total), (5, 5));
         assert_eq!(faces, 4);
+    }
+
+    /// Gesichter auf Fotos, deren Datei fehlt (von außen gelöscht), zeigt die
+    /// Personenansicht nicht mehr – auch nicht als Titelbild einer Person
+    #[test]
+    fn faces_of_missing_photos_are_not_listed() {
+        let (mut cat, imgs) = catalog_with_images(3);
+        let mut c = None;
+        let mut idx = cat.people_index().unwrap();
+        add(&mut cat, &mut idx, imgs[0], face(0, 0.1));
+        add(&mut cat, &mut idx, imgs[1], face(0, 0.2));
+        add(&mut cat, &mut idx, imgs[2], face(1, 0.1));
+        let group = cat.image_faces(imgs[0]).unwrap()[0].person_id.unwrap();
+        let anna = cat.name_person(group, "Anna", &mut c).unwrap();
+        let ben = cat.image_faces(imgs[2]).unwrap()[0].person_id.unwrap();
+        assert_eq!(cat.list_people().unwrap().len(), 2);
+
+        // Ein Foto von Anna und das einzige von Ben fehlen
+        cat.with_tx(|tx| {
+            Catalog::set_missing(tx, imgs[1], true)?;
+            Catalog::set_missing(tx, imgs[2], true)
+        })
+        .unwrap();
+        let people = cat.list_people().unwrap();
+        assert_eq!(
+            people
+                .iter()
+                .map(|p| (p.id, p.face_count, p.image_count))
+                .collect::<Vec<_>>(),
+            [(anna, 1, 1)]
+        );
+        let cover = people[0].cover_face.unwrap();
+        assert_eq!(cat.face(cover).unwrap().image_id, imgs[0]);
+        assert_eq!(cat.person_faces(anna).unwrap().len(), 1);
+        assert!(cat.person_faces(ben).unwrap().is_empty());
+        assert_eq!(cat.face_counts().unwrap(), (1, 1, 1));
     }
 
     fn nf(rect: [f32; 4], e: Vec<f32>) -> NewFace {

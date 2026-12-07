@@ -151,6 +151,10 @@ vergibt sie in der neuen Sprache neu.
   abgeglichen wird beim Start und wenn das System Ereignisse verliert.
 - **Umbenennen und Verschieben** außerhalb der App erkennt Lumenkorn am Inhalts-Hash der Datei.
   Bewertung, Schlagworte und Bearbeitungen bleiben am Bild.
+- **Im Explorer oder Finder gelöscht** oder aus der Bibliothek verschoben: Das Foto verschwindet
+  aus allen Ansichten, auch aus Personen. Bewertung, Schlagworte, Gesichter und Bearbeitung bleiben
+  30 Tage im Katalog; wer das Foto aus dem Papierkorb zurückholt oder zurückschiebt, hat alles
+  wieder. Danach geht es aus dem Katalog. Fotos auf einer nicht angesteckten Platte bleiben.
 - **Neue Ordner** erscheinen sofort im Ordnerbaum, auch leere. Übersprungene Dateien (z. B. HEIC vom
   Handy) und nicht lesbare Einträge meldet Lumenkorn nach dem Abgleich.
 - **Projekte** bündeln beliebig viele Ordner, auch von verschiedenen Laufwerken. Mehrere Ordner in
@@ -801,8 +805,10 @@ Dazu kommt `src-tauri`, die eigentliche App: Befehle für die Oberfläche, Hinte
 Der Katalog ist eine SQLite-Datenbank im Datenordner. Sie enthält Quellordner, Fotos, Projekte,
 Schlagworte, Gesichter und Bearbeitungen. Beim Scan liest Lumenkorn die EXIF-Daten und berechnet
 für jede Datei einen BLAKE3-Hash. Verschwindet eine Datei und taucht eine mit gleichem Hash woanders
-auf, gilt sie als verschoben und behält ihre Daten. Die Suche nutzt einen FTS5-Volltextindex mit
-Trigrammen, deshalb finden auch Teilwörter etwas.
+auf, gilt sie als verschoben und behält ihre Daten. Bleibt eine Datei verschwunden, merkt sich der
+Katalog, seit wann; nach 30 Tagen nimmt das tägliche Aufräumen sie heraus, aber nur, wenn ihr
+Quellordner erreichbar ist und die Datei dort noch immer fehlt. Die Suche nutzt einen
+FTS5-Volltextindex mit Trigrammen, deshalb finden auch Teilwörter etwas.
 
 ### Entwicklungspipeline
 

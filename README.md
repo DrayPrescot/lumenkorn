@@ -129,6 +129,10 @@ the catalog before you let Lumenkorn loose on your whole collection.
   already in the library, such as those from your phone.
 - A file watcher picks up new, changed, renamed and moved files. Moved files are recognized by
   a content hash, so ratings, keywords and edits stay with the photo.
+- Photos deleted or moved out of the library in Explorer or Finder disappear from all views,
+  including People. The catalog keeps their ratings, keywords, faces and edits for 30 days, so a
+  photo restored from the trash or moved back comes back with everything. After that they leave
+  the catalog. Photos on a drive that is not connected are kept.
 - Projects collect any number of folders, also across drives.
 - Subfolders can be left out of the library per folder (right-click → "Include subfolders");
   whether subfolders are included by default is set under Settings → Folders. Ratings and edits of
@@ -505,7 +509,9 @@ The three crates do not know about Tauri. They can be used and tested without a 
 The catalog is a single SQLite database in the app data folder. It stores source folders,
 photos, projects, keywords, faces and edits. A scan walks the folders, reads EXIF data and
 hashes each file with BLAKE3. When a file disappears and a file with the same hash shows up
-elsewhere, it is treated as moved and keeps its data. After the first scan a file watcher
+elsewhere, it is treated as moved and keeps its data. A file that stays gone is marked missing
+with the time; after 30 days the daily cleanup removes it from the catalog, but only if its
+source folder is reachable and the file is still not there. After the first scan a file watcher
 reports changes; Lumenkorn collects them for 1.5 seconds and only looks at the reported
 paths, which matters on network drives with tens of thousands of files.
 

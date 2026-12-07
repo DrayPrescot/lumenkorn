@@ -653,6 +653,100 @@ fn scan_paths_relinks_previously_missing_photos() {
     assert_eq!((imgs[0].id, imgs[0].rating), (id, 5));
 }
 
+/// Von außen gelöscht oder aus der Bibliothek verschoben: Nach der Frist geht
+/// das Foto ganz aus dem Katalog – aber nur, wenn die Datei wirklich noch fehlt
+/// und ihr Quellordner erreichbar ist.
+#[test]
+fn vanished_photos_are_forgotten_after_the_grace_period() {
+    use lumenkorn_core::scanner::{MISSING_GRACE, forget_vanished};
+    use std::time::Duration;
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("Fotos");
+    write_jpeg(&a.join("weg.jpg"), 64, 48, 1);
+    write_jpeg(&a.join("zurück.jpg"), 64, 48, 2);
+    write_jpeg(&a.join("Ordner/drin.jpg"), 64, 48, 3);
+    write_jpeg(&a.join("bleibt.jpg"), 64, 48, 4);
+    let db = tmp.path().join("katalog.db");
+    let cat = Mutex::new(Catalog::open(&db).unwrap());
+    let root = cat.lock().unwrap().add_root(&a).unwrap();
+    scan_root(&cat, root.id, &no_progress).unwrap();
+    let ids: std::collections::HashMap<String, i64> = cat
+        .lock()
+        .unwrap()
+        .query_images(&ImageQuery::new(Scope::All))
+        .unwrap()
+        .into_iter()
+        .map(|i| (i.file_name, i.id))
+        .collect();
+    cat.lock()
+        .unwrap()
+        .set_rating(&[ids["weg.jpg"], ids["zurück.jpg"]], 4)
+        .unwrap();
+    let rows = || -> Vec<i64> {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let mut st = conn.prepare("SELECT id FROM images ORDER BY id").unwrap();
+        st.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap()
+    };
+
+    // Datei gelöscht, Datei samt Ordner gelöscht, Datei kurz weg
+    let zurueck = std::fs::read(a.join("zurück.jpg")).unwrap();
+    std::fs::remove_file(a.join("weg.jpg")).unwrap();
+    std::fs::remove_file(a.join("zurück.jpg")).unwrap();
+    std::fs::remove_dir_all(a.join("Ordner")).unwrap();
+    assert_eq!(scan_root(&cat, root.id, &no_progress).unwrap().missing, 3);
+
+    // Innerhalb der Frist bleibt alles im Katalog
+    assert_eq!(
+        forget_vanished(&cat, MISSING_GRACE).unwrap(),
+        Default::default()
+    );
+    assert_eq!(rows().len(), 4);
+
+    // Frist abgelaufen. Eine Datei ist inzwischen zurück, noch nicht abgeglichen:
+    // Sie bleibt, die anderen gehen samt Bewertung
+    std::fs::write(a.join("zurück.jpg"), zurueck).unwrap();
+    let gone = forget_vanished(&cat, Duration::ZERO).unwrap();
+    let mut expected = vec![ids["weg.jpg"], ids["drin.jpg"]];
+    expected.sort_unstable();
+    assert_eq!(gone.images, expected);
+    let mut left = vec![ids["zurück.jpg"], ids["bleibt.jpg"]];
+    left.sort_unstable();
+    assert_eq!(rows(), left);
+    // Der nächste Abgleich nimmt die zurückgeholte Datei als dasselbe Foto auf
+    let rep = scan_root(&cat, root.id, &no_progress).unwrap();
+    assert_eq!((rep.added, rep.missing), (0, 0));
+    let back = cat
+        .lock()
+        .unwrap()
+        .query_images(&ImageQuery::new(Scope::All))
+        .unwrap()
+        .into_iter()
+        .find(|i| i.file_name == "zurück.jpg")
+        .unwrap();
+    assert_eq!((back.id, back.rating), (ids["zurück.jpg"], 4));
+
+    // Quellordner nicht erreichbar (Platte abgesteckt): nichts entfernen
+    std::fs::remove_file(a.join("bleibt.jpg")).unwrap();
+    assert_eq!(scan_root(&cat, root.id, &no_progress).unwrap().missing, 1);
+    let away = tmp.path().join("Platte ab");
+    std::fs::rename(&a, &away).unwrap();
+    assert!(
+        forget_vanished(&cat, Duration::ZERO)
+            .unwrap()
+            .images
+            .is_empty()
+    );
+    std::fs::rename(&away, &a).unwrap();
+    assert_eq!(
+        forget_vanished(&cat, Duration::ZERO).unwrap().images,
+        [ids["bleibt.jpg"]]
+    );
+    assert_eq!(rows(), [ids["zurück.jpg"]]);
+}
+
 #[test]
 fn merge_result_joins_catalog() {
     use lumenkorn_core::scanner::scan_paths;

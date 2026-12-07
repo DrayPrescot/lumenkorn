@@ -172,6 +172,28 @@ pub(crate) fn delete_photos(
     })
 }
 
+/// Fotos, deren Datei seit `scanner::MISSING_GRACE` fehlt (von außen gelöscht
+/// oder verschoben), aus dem Katalog nehmen und ihre Zusatzdateien aufräumen.
+/// Dateien in den Quellordnern bleiben unberührt. Läuft im Worker
+/// (`Job::ForgetVanished`), also nach den Abgleichen beim Start und aus der
+/// Dateiüberwachung. Trifft ein anderer Abgleich (Import, Zusammenfügen) auf ein
+/// eben entferntes Foto, nimmt er die Datei als neues auf.
+pub(crate) fn forget_vanished(state: &AppState) -> Result<usize, Error> {
+    use lumenkorn_core::scanner::{MISSING_GRACE, forget_vanished};
+    let gone = forget_vanished(&state.catalog, MISSING_GRACE)?;
+    if gone.images.is_empty() {
+        return Ok(0);
+    }
+    crate::ai::forget_in_index(state, Some(&gone.images));
+    cleanup(state, &gone.images, &gone.faces);
+    log::info!(
+        "{} Fotos aus dem Katalog genommen, deren Datei seit über {} Tagen fehlt",
+        gone.images.len(),
+        MISSING_GRACE.as_secs() / 86_400
+    );
+    Ok(gone.images.len())
+}
+
 /// Ist die Datei sicher nicht mehr da? Nur wenn ihr Ordner erreichbar ist –
 /// fehlt eine Netzwerkfreigabe oder externe Platte, meldet `exists()` auch
 /// `false`; das Foto darf dann nicht samt Bearbeitungen verschwinden.

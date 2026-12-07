@@ -3,7 +3,8 @@
 //! Es wird nichts importiert oder kopiert. Neue Dateien werden aufgenommen,
 //! geänderte neu eingelesen, verschobene/umbenannte per Inhalts-Hash
 //! wiedererkannt (Bearbeitungen bleiben erhalten) und verschwundene als
-//! „fehlend“ markiert statt gelöscht.
+//! „fehlend“ markiert statt gelöscht. Erst nach [`MISSING_GRACE`] nimmt
+//! [`forget_vanished`] sie ganz aus dem Katalog.
 
 use crate::LockExt;
 use crate::catalog::{Catalog, KnownImage, NewImage};
@@ -569,6 +570,64 @@ pub fn scan_paths(
     Ok(report)
 }
 
+/// So lange bleibt ein Foto, dessen Datei verschwunden ist (von außen gelöscht
+/// oder aus der Bibliothek verschoben), ausgeblendet im Katalog. Taucht die
+/// Datei in dieser Zeit wieder auf (aus dem Papierkorb zurückgeholt,
+/// zurückverschoben), sind Bewertung, Bearbeitung, Schlagworte und Gesichter
+/// noch da. Danach nimmt [`forget_vanished`] es ganz heraus.
+pub const MISSING_GRACE: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+
+/// Was [`forget_vanished`] aus dem Katalog genommen hat
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Forgotten {
+    pub images: Vec<i64>,
+    /// Gesichter dieser Fotos (ihre Ausschnitte kann der Aufrufer löschen)
+    pub faces: Vec<i64>,
+}
+
+/// Nimmt Fotos aus dem Katalog, deren Datei seit mehr als `grace` fehlt –
+/// samt Bearbeitungen, Schlagworten und Gesichtern. Dateien auf der Platte
+/// bleiben unberührt.
+///
+/// Vorher wird am Dateisystem geprüft, dass die Datei noch fehlt und ihr
+/// Quellordner erreichbar ist: Ohne angesteckte Platte gilt ein Foto als
+/// fehlend, solange es nur nicht zu sehen ist. Liegt die Datei wieder da, bleibt
+/// das Foto; der nächste Abgleich nimmt es wieder auf. Die Katalogsperre gilt
+/// nur für die Abfragen, nicht für die Dateizugriffe.
+pub fn forget_vanished(catalog: &Mutex<Catalog>, grace: std::time::Duration) -> Result<Forgotten> {
+    let cutoff = crate::catalog::now() - grace.as_secs() as i64;
+    let candidates = catalog.locked().vanished_before(cutoff)?;
+    if candidates.is_empty() {
+        return Ok(Forgotten::default());
+    }
+    let mut online: HashMap<String, bool> = HashMap::new();
+    let gone: HashSet<i64> = candidates
+        .into_iter()
+        .filter(|(_, path, root)| {
+            *online
+                .entry(root.clone())
+                .or_insert_with(|| Path::new(root).is_dir())
+                && std::fs::symlink_metadata(path)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        })
+        .map(|(id, _, _)| id)
+        .collect();
+    if gone.is_empty() {
+        return Ok(Forgotten::default());
+    }
+    let mut cat = catalog.locked();
+    // Nur, was noch immer fehlt: Ein Abgleich während der Prüfung kann ein Foto
+    // wieder aufgenommen haben
+    let images: Vec<i64> = cat
+        .vanished_before(cutoff)?
+        .into_iter()
+        .map(|(id, _, _)| id)
+        .filter(|id| gone.contains(id))
+        .collect();
+    let faces = cat.forget_images(&images)?;
+    Ok(Forgotten { images, faces })
+}
+
 /// Ein gemeldeter Pfad in der Schreibweise des Quellordners, falls er darin
 /// liegt. Der Quellordner ist normiert (`canonicalize`); gemeldete Pfade können
 /// anders geschrieben sein – unter Windows etwa mit Kurznamen („RUNNER~1“) oder
@@ -896,12 +955,13 @@ fn reconcile(
                                     .get_mut(&(img.quick_hash.clone(), img.size))
                                     .and_then(|ids| ids.pop())
                             });
+                        // Den alten Eintrag gibt es nicht mehr (`forget_vanished`
+                        // lief dazwischen): als neues Foto aufnehmen
                         match moved_from {
-                            Some(id) => {
-                                Catalog::move_image(tx, id, img)?;
+                            Some(id) if Catalog::move_image(tx, id, img)? => {
                                 report.moved += 1;
                             }
-                            None => {
+                            _ => {
                                 Catalog::insert_image(tx, img)?;
                                 report.added += 1;
                             }

@@ -6,6 +6,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- Photos deleted or moved out of the library in Explorer or Finder now leave the catalog. They
+  disappear from all views right away; their ratings, keywords, faces and edits are kept for 30
+  days, so a photo restored from the trash or moved back still has them. After that, the daily
+  cleanup removes them, but only when the source folder is reachable and the file is still gone
+  (catalog migration 33).
+
+### Fixed
+- The People view no longer shows faces from photos whose file was deleted outside Lumenkorn,
+  and they no longer count towards a person.
+
 ## [1.2.16] – 2026-12-02
 
 ### Added

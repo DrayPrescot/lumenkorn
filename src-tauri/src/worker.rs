@@ -31,6 +31,11 @@ pub enum Job {
     /// Ein Stapel Entscheidungen von Hand für den Aussortier-Assistenten; reiht
     /// sich selbst neu ein. Der Hausmeister stößt ihn an.
     CullLearn,
+    /// Fotos, deren Datei seit `scanner::MISSING_GRACE` fehlt, aus dem Katalog
+    /// nehmen. Hier im Worker, damit kein Scan dazwischenkommt: Der Abgleich
+    /// beim Start findet zurückgeholte Dateien also vorher. Der Hausmeister
+    /// stößt es täglich an.
+    ForgetVanished,
 }
 
 #[derive(Clone)]
@@ -187,6 +192,12 @@ impl Worker {
                             Ok(false) => {}
                             Err(e) => log::warn!("Aussortieren lernen: {e}"),
                         },
+                        Job::ForgetVanished => {
+                            let state = app.state::<crate::AppState>();
+                            if let Err(e) = crate::cull::forget_vanished(&state) {
+                                log::warn!("Verschwundene Fotos entfernen: {e}");
+                            }
+                        }
                     });
                     if std::panic::catch_unwind(run).is_err() {
                         log::error!("Auftrag {job:?} abgebrochen (Panik, siehe oben)");
@@ -198,7 +209,7 @@ impl Worker {
                             }
                             Job::Thumbs => me.submit(Job::Ai),
                             Job::Ai => me.submit(Job::Faces),
-                            Job::Faces | Job::CullLearn => {}
+                            Job::Faces | Job::CullLearn | Job::ForgetVanished => {}
                         }
                     }
                 }

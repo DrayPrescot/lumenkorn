@@ -115,6 +115,8 @@ pub fn start_janitor(app: AppHandle) {
                     }
                     if Instant::now() >= next_sweep {
                         next_sweep = Instant::now() + SWEEP_EVERY;
+                        // Fotos, deren Datei lange fehlt: im Worker nach den Scans
+                        state.worker.submit(crate::worker::Job::ForgetVanished);
                         match sweep_data(&state) {
                             // Katalog geändert (z. B. Abmessungen): Oberfläche lädt neu
                             Ok((_, true)) => {

@@ -156,9 +156,9 @@ impl Catalog {
     }
 
     /// Datei wurde verschoben oder umbenannt. ID, Bewertung, Schlagworte und
-    /// Bearbeitungen bleiben erhalten.
-    pub(crate) fn move_image(tx: &rusqlite::Transaction, id: i64, img: &NewImage) -> Result<()> {
-        tx.execute(
+    /// Bearbeitungen bleiben erhalten. `false`: Das Foto `id` gibt es nicht mehr.
+    pub(crate) fn move_image(tx: &rusqlite::Transaction, id: i64, img: &NewImage) -> Result<bool> {
+        let n = tx.execute(
             "UPDATE images SET root_id = ?7, path = ?2, dir = ?3, file_name = ?4, ext = ?5,
                                mtime = ?6, missing = 0
              WHERE id = ?1",
@@ -172,7 +172,7 @@ impl Catalog {
                 img.root_id
             ],
         )?;
-        Ok(())
+        Ok(n == 1)
     }
 
     /// Fotos mit diesem Inhalt in anderen Quellordnern: (ID, Pfad, Quellordner).
@@ -244,12 +244,32 @@ impl Catalog {
         })
     }
 
+    /// Als fehlend markieren (mit Zeitpunkt, siehe [`Catalog::vanished_before`])
+    /// bzw. als wieder da. Nur für Fotos, die es noch nicht sind: Sonst begänne
+    /// die Frist bis zum Entfernen bei jedem Scan neu.
     pub(crate) fn set_missing(tx: &rusqlite::Transaction, id: i64, missing: bool) -> Result<()> {
         tx.execute(
-            "UPDATE images SET missing = ?2 WHERE id = ?1",
-            params![id, missing],
+            "UPDATE images SET missing = ?2, missing_since = CASE WHEN ?2 THEN ?3 END
+             WHERE id = ?1",
+            params![id, missing, now()],
         )?;
         Ok(())
+    }
+
+    /// Fotos, deren Datei schon vor `cutoff` (Unix-Sekunden) verschwunden ist:
+    /// (ID, Pfad, Quellordner). Ausgenommen sind Fotos mit gesichertem Original
+    /// (die Sicherung im Ordner „Original“ bliebe sonst unsichtbar liegen) und
+    /// solche, die das Archivieren gerade tauscht (`archive::recover` entscheidet).
+    pub fn vanished_before(&self, cutoff: i64) -> Result<Vec<(i64, String, String)>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT i.id, i.path, r.path FROM images i JOIN roots r ON r.id = i.root_id
+             WHERE i.missing = 1 AND i.missing_since <= ?1
+               AND NOT EXISTS (SELECT 1 FROM originals o WHERE o.image_id = i.id)
+               AND NOT EXISTS (SELECT 1 FROM archived a WHERE a.image_id = i.id AND a.pending = 1)
+             ORDER BY i.id",
+        )?;
+        let rows = st.query_map([cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     pub(crate) fn mark_scanned(tx: &rusqlite::Transaction, root_id: i64) -> Result<()> {
