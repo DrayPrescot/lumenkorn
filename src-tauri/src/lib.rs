@@ -269,6 +269,7 @@ pub fn run() {
             ai::mask_person,
             ai::mask_sky,
             ai::mask_subject,
+            ai::relight_map,
             ai::semantic_search,
             ai::superres_cancel,
             ai::superres_plan,

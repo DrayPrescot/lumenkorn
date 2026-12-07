@@ -115,6 +115,7 @@ fn downloads_runtime_and_model_with_progress() {
         repair: vec![],
         animals: vec![],
         upscale: vec![],
+        relight: vec![],
     };
     std::fs::write(
         ai.join("quellen.json"),
@@ -180,6 +181,7 @@ fn cancel_and_404_leave_no_partial_files() {
         repair: vec![],
         animals: vec![],
         upscale: vec![],
+        relight: vec![],
     };
     std::fs::write(
         ai.join("quellen.json"),
@@ -221,6 +223,7 @@ fn truncated_download_is_rejected() {
         repair: vec![],
         animals: vec![],
         upscale: vec![],
+        relight: vec![],
     };
     std::fs::write(
         ai.join("quellen.json"),
@@ -296,6 +299,7 @@ fn gpu_runtime_from_wheel_checks_sha256() {
             repair: vec![],
             animals: vec![],
             upscale: vec![],
+            relight: vec![],
         };
         std::fs::write(
             ai.join("quellen.json"),
@@ -391,6 +395,7 @@ fn cpu_runtime_from_wheel() {
         repair: vec![],
         animals: vec![],
         upscale: vec![],
+        relight: vec![],
     };
     std::fs::write(
         ai.join("quellen.json"),
@@ -448,6 +453,7 @@ fn single_file_manifest(data: &std::path::Path, spec: FileSpec) {
         repair: vec![],
         animals: vec![],
         upscale: vec![],
+        relight: vec![],
     };
     std::fs::write(
         ai.join("quellen.json"),
@@ -499,6 +505,7 @@ fn old_owl_is_removed_only_after_download() {
         repair: vec![],
         animals: vec![],
         upscale: vec![],
+        relight: vec![],
     };
     let no_cancel = AtomicBool::new(false);
     let base = serve(vec![]);
@@ -685,6 +692,7 @@ fn manifest_with_unsafe_names_or_urls_is_ignored() {
             repair: vec![],
             animals: vec![],
             upscale: vec![],
+            relight: vec![],
         };
         std::fs::write(
             ai.join("quellen.json"),
@@ -804,6 +812,7 @@ fn old_sam_is_removed_after_sam2_download() {
         repair: vec![],
         animals: vec![],
         upscale: vec![],
+        relight: vec![],
     };
     let no_cancel = AtomicBool::new(false);
     let base = serve(files.clone());

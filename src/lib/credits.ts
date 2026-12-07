@@ -59,6 +59,8 @@ export const MODELS: Credit[] = [
   { name: "MediaPipe Face Mesh V2", url: "https://huggingface.co/fernandotonon/QtMeshEditor-facemesh-onnx", use: t("Augen, Brauen und Lippen"), license: "Apache-2.0" },
   { name: "DRUNet", url: "https://github.com/cszn/KAIR", use: t("Rauschreduzierung"), license: "MIT" },
   { name: "LaMa", url: "https://github.com/advimman/lama", use: t("Reparatur (Störendes entfernen)"), license: "Apache-2.0" },
+  { name: "MoGe-2 (Microsoft Research)", url: "https://github.com/microsoft/MoGe", use: t("Oberfläche für die Neubelichtung"), license: "MIT" },
+  { name: "DINOv2 (Meta)", url: "https://github.com/facebookresearch/dinov2", use: t("Bildteil von MoGe-2"), license: "Apache-2.0" },
   { name: "2xNomosUni Compact (Philip Hofmann)", url: "https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl", use: t("Super-Auflösung"), license: "CC-BY-4.0" },
   { name: "Real-ESRGAN (SRVGGNetCompact)", url: "https://github.com/xinntao/Real-ESRGAN", use: t("Aufbau des Netzes der Super-Auflösung"), license: "BSD-3-Clause" },
   { name: "YuNet", url: "https://github.com/opencv/opencv_zoo", use: t("Gesichter finden"), license: "MIT" },

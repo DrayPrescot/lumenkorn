@@ -514,6 +514,49 @@ export interface DevelopParams {
   /** KI-Rauschreduzierung: Verweis auf die zwischengespeicherte Fassung */
   denoise: { id: string; amount: number } | null;
   repairs: RepairLayer[];
+  /** Neubelichtung: zusätzliche Lampen */
+  relight: Relight;
+}
+
+/** Neubelichtung (params.rs: `Relight`) */
+export interface Relight {
+  /** ID der Oberflächenkarte; null = noch nicht berechnet */
+  map: string | null;
+  /** Brennweite der Karte (lange Bildkante = 1) */
+  focal: number;
+  /** Vorhandenes Licht in Blendenstufen, −5…0 */
+  ambient: number;
+  lights: Light[];
+}
+
+/** Eine Lampe der Neubelichtung; Lage normiert wie bei Masken */
+export interface Light {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /** Beleuchteter Punkt, 0…1 */
+  targetX: number;
+  targetY: number;
+  /** Lage der Lampe im Bild, −1…2 */
+  x: number;
+  y: number;
+  /** Meter vor dem Ziel (zur Kamera hin), negativ = dahinter, −5…10 */
+  distance: number;
+  /** Stärke in Blendenstufen, −4…4 */
+  power: number;
+  /** Lichtfarbe in Kelvin, 2000…12000 (5500 neutral) */
+  kelvin: number;
+  /** Weichheit 0…100 */
+  softness: number;
+}
+
+/** Höchstzahl der Lampen (params.rs: `MAX_LIGHTS`) */
+export const MAX_LIGHTS = 8;
+
+/** Ergebnis von „Oberfläche berechnen“ */
+export interface RelightMap {
+  map: string;
+  focal: number;
 }
 
 /** Ein Farbrad des Color Gradings (params.rs: GradeWheel). */
@@ -776,12 +819,14 @@ export const DEFAULT_PARAMS: DevelopParams = {
   masks: [],
   denoise: null,
   repairs: [],
+  relight: { map: null, focal: 1, ambient: 0, lights: [] },
 };
 
 /**
  * Spiegelt `DevelopParams::transfer_from` (params.rs): überträgt die gewählten
- * Gruppen von `src` auf `target`. KI-Rauschreduzierung, KI-Reparaturen und
- * KI-Masken hängen an Dateien des Ursprungsfotos und gehen nie mit.
+ * Gruppen von `src` auf `target`. KI-Rauschreduzierung, KI-Reparaturen,
+ * KI-Masken und die Neubelichtung hängen an Dateien des Ursprungsfotos und
+ * gehen nie mit.
  */
 export function transferParams(target: DevelopParams, src: DevelopParams, g: TransferGroups): DevelopParams {
   const out: DevelopParams = JSON.parse(JSON.stringify(target));
@@ -1143,6 +1188,9 @@ export interface AiStatus {
   /** Super-Auflösung installiert (lokal erzeugtes Modell) */
   upscaleReady: boolean;
   upscaleDownloadSize: number;
+  /** Oberflächenmodell für die Neubelichtung (MoGe-2) installiert */
+  relightReady: boolean;
+  relightDownloadSize: number;
   gpuRuntimes: GpuRuntime[];
   accel: AccelStatus;
   /** Lumenkorn ist beim letzten Start abgestürzt – was wurde abgeschaltet */
@@ -1160,7 +1208,7 @@ export interface AiStatus {
 /** Art eines gespeicherten Dokuments (siehe `lib/docs.ts`) */
 export type DocKind = "album" | "slideshow";
 
-export type AiComponent = "clip" | "masks" | "denoise" | "faces" | "repair" | "animals" | "upscale" | Backend;
+export type AiComponent = "clip" | "masks" | "denoise" | "faces" | "repair" | "animals" | "upscale" | "relight" | Backend;
 
 export interface AiDownloadEvent {
   progress: { item: string; index: number; count: number; done: number; total: number | null } | null;
@@ -1381,6 +1429,8 @@ export const api = {
   repairCancel: () => call<void>("repair_cancel"),
   aiDownload: (component: AiComponent = "clip") => call<void>("ai_download", { component }),
   maskSubject: (id: number) => call<MaskResult>("mask_subject", { id }),
+  /** Oberfläche für die Neubelichtung schätzen (einmal je Foto) */
+  relightMap: (id: number) => call<RelightMap>("relight_map", { id }),
   maskSky: (id: number) => call<MaskResult>("mask_sky", { id }),
   maskPerson: (id: number, part: PersonPart) => call<MaskResult>("mask_person", { id, part }),
   maskAnimal: (id: number, kind: AnimalKind) => call<MaskResult>("mask_animal", { id, kind }),

@@ -47,6 +47,8 @@ export default {
   "Haare, Haut und Kleidung": "Hair, skin and clothes",
   "Augen, Brauen und Lippen": "Eyes, brows and lips",
   "Reparatur (Störendes entfernen)": "Repair (removing distractions)",
+  "Oberfläche für die Neubelichtung": "Surfaces for relighting",
+  "Bildteil von MoGe-2": "Image encoder of MoGe-2",
   "Gesichter finden": "Finding faces",
   "Gesichter wiedererkennen": "Recognizing faces",
   "Lumenkorn muss aktualisiert werden": "Lumenkorn needs an update",

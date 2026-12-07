@@ -19,7 +19,9 @@ struct U {
     contrast: f32, clarity: f32, sat: f32, vib: f32,
     out_w: u32, out_h: u32, rot: u32, flip: u32,
     ow: u32, oh: u32, crop_x: u32, crop_y: u32,
-    _p0: f32, _p1: f32, _p2: f32, dehaze: f32,
+    // Neubelichtung (prep): vorhandenes Licht, Brennweite, Zahl der Lampen;
+    // Größe der Oberflächenkarte in mw/mh
+    rl_amb: f32, rl_focal: f32, rl_n: u32, dehaze: f32,
     haze: f32, haze_lift: f32, curve_mode: u32, _p3: f32,
     // HSL je Farbbereich (−1…1): [0..2) Farbton, [2..4) Sättigung, [4..6) Luminanz
     hsl: array<vec4<f32>, 6>,
@@ -39,6 +41,7 @@ const F_BASE: u32 = 4u;
 const F_DETAIL: u32 = 8u;
 const F_PACK: u32 = 16u;
 const F_WARP: u32 = 32u;
+const F_RELIGHT: u32 = 64u;
 
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> ina: array<vec4<f32>>;
@@ -245,6 +248,71 @@ fn sample_map(which: u32, mw: u32, mh: u32, x: u32, y: u32) -> f32 {
 
 // Entrauschen einmischen, Weißabgleich, Belichtung, Basiskurve, sRGB-Kodierung.
 // ina = Quelle (linear), inb = entrauschte Fassung, outa = Arbeitsbild
+// --- Neubelichtung (relight.rs) ------------------------------------------------
+// fa = Oberflächenkarte (je Texel: Normale oktaedrisch xy, Entfernung, Ausgleich),
+// fb = Lampen (je LIGHT_FLOATS: Lage xyz, Abstand² zum Ziel, Farbe rgb, Weichheit)
+
+fn oct_decode(e: vec2<f32>) -> vec3<f32> {
+    var v = vec3<f32>(e.x, e.y, 1.0 - abs(e.x) - abs(e.y));
+    if (v.z < 0.0) {
+        let x = v.x;
+        let y = v.y;
+        v.x = (1.0 - abs(y)) * select(-1.0, 1.0, x >= 0.0);
+        v.y = (1.0 - abs(x)) * select(-1.0, 1.0, y >= 0.0);
+    }
+    let l = max(sqrt(v.x * v.x + v.y * v.y + v.z * v.z), 1e-12);
+    return vec3<f32>(v.x / l, v.y / l, -v.z / l);
+}
+
+fn geo_texel(i: u32) -> vec4<f32> {
+    let o = 4u * i;
+    return vec4<f32>(fa[o], fa[o + 1u], fa[o + 2u], fa[o + 3u]);
+}
+
+fn geo_sample(su: f32, sv: f32) -> vec4<f32> {
+    let w = u.mw;
+    let h = u.mh;
+    let fx = clamp(su * f32(w) - 0.5, 0.0, f32(w - 1u));
+    let fy = clamp(sv * f32(h) - 0.5, 0.0, f32(h - 1u));
+    let x0 = u32(fx);
+    let y0 = u32(fy);
+    let x1 = min(x0 + 1u, w - 1u);
+    let y1 = min(y0 + 1u, h - 1u);
+    let tx = fx - f32(x0);
+    let ty = fy - f32(y0);
+    let a = geo_texel(y0 * w + x0);
+    let b = geo_texel(y0 * w + x1);
+    let c = geo_texel(y1 * w + x0);
+    let d = geo_texel(y1 * w + x1);
+    let top = a + (b - a) * tx;
+    let bottom = c + (d - c) * tx;
+    return top + (bottom - top) * ty;
+}
+
+fn relight_gain(x: u32, y: u32) -> vec3<f32> {
+    let su = (f32(x) + 0.5) / f32(u.w);
+    let sv = (f32(y) + 0.5) / f32(u.h);
+    let t = geo_sample(su, sv);
+    let n = oct_decode(t.xy);
+    let long = f32(max(u.w, u.h));
+    let p = vec3<f32>(
+        (su - 0.5) * (f32(u.w) / long) / u.rl_focal * t.z,
+        (sv - 0.5) * (f32(u.h) / long) / u.rl_focal * t.z,
+        t.z,
+    );
+    var e = vec3<f32>(0.0);
+    for (var k = 0u; k < u.rl_n; k++) {
+        let o = k * LIGHT_FLOATS;
+        let d = vec3<f32>(fb[o], fb[o + 1u], fb[o + 2u]) - p;
+        let d2 = max(d.x * d.x + d.y * d.y + d.z * d.z, 1e-6);
+        let ndl = (n.x * d.x + n.y * d.y + n.z * d.z) / sqrt(d2);
+        let wrap = fb[o + 7u];
+        let kk = clamp((ndl + wrap) / (1.0 + wrap), 0.0, 1.0) * min(fb[o + 3u] / d2, FALLOFF_MAX);
+        e = e + vec3<f32>(fb[o + 4u], fb[o + 5u], fb[o + 6u]) * kk;
+    }
+    return vec3<f32>(u.rl_amb) + t.w * e;
+}
+
 @compute @workgroup_size(16, 16)
 fn prep(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= u.w || id.y >= u.h) { return; }
@@ -254,6 +322,9 @@ fn prep(@builtin(global_invocation_id) id: vec3<u32>) {
         c = c + (inb[i].xyz - c) * u.denoise;
     }
     c = vec3<f32>(dot(u.wbm[0].xyz, c), dot(u.wbm[1].xyz, c), dot(u.wbm[2].xyz, c)) * u.gain;
+    if ((u.flags & F_RELIGHT) != 0u) {
+        c = c * relight_gain(id.x, id.y);
+    }
     if ((u.flags & F_RAW) != 0u) {
         c = raw_tone(c);
     } else {

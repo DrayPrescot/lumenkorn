@@ -214,6 +214,12 @@ the catalog before you let Lumenkorn loose on your whole collection.
 - Portrait retouch: one click removes pimples, red spots, raised bumps and, if you want, moles
   from all faces in the photo, in three levels of thoroughness. The spots stay editable as a
   repair selection.
+- **Relighting** (Light tab): place up to eight new lights in the photo, such as a warm light
+  from the side on a face, and darken the existing light. You drag the light and the point it
+  aims at on the image; distance, strength, color temperature and softness are sliders. A
+  negative distance puts the light behind the subject for rim light. The AI model
+  [MoGe-2](https://github.com/microsoft/MoGe) (MIT) estimates the depth and orientation of every
+  surface once per photo.
 - **Super resolution** (photo context menu → “Super resolution…”), like “Enhance → Super
   Resolution” in Lightroom: doubles width and height with the AI model
   [2xNomosUni Compact](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) by Philip Hofmann
@@ -563,6 +569,7 @@ The pipeline runs in a fixed order:
 |---|---|
 | Lens correction (RAW only) | linear, before everything else |
 | White balance, exposure | linear scene light |
+| Relighting (new lights) | linear scene light |
 | Sigmoid tone mapping (RAW only) | scene light → display |
 | Dehaze | display-referred values |
 | Whites/blacks, highlights/shadows, contrast, clarity | brightness |
@@ -612,10 +619,12 @@ the same time.
 | Noise reduction | DRUNet | Lumenkorn downloads the original PyTorch weights and converts them to ONNX on your machine. The noise level is estimated per brightness and on two scales; color noise gets an extra pass at half resolution. |
 | Super resolution | 2xNomosUni Compact (SRVGGNetCompact) | Lumenkorn downloads the original weights (safetensors, 2.4 MB) and builds the ONNX model on your machine. Tested against SwinIR (three variants), Swin2SR, Real-ESRGAN and SPAN on photos from seven cameras: best perceived quality (LPIPS) at about 1.5 s per 24 MP on a graphics card. It runs in 256-pixel tiles with a mirrored border wider than the network's reach, so there are no seams. Before the model, the linear image is darkened by two stops and sRGB-encoded with a soft shoulder; afterwards the result is shrunk again and the difference to the original is added back, so colors and brightness match the original exactly. |
 | Object removal | LaMa | Each area is cut out with some surroundings, filled and blended back at full resolution. |
+| Relighting | MoGe-2 (ViT-S with normals) | Estimates once per photo, at 1024 px, where each point lies in space and which way its surface faces. On portraits it gave much cleaner surface directions than normals derived from Depth Anything V2. The focal length and depth shift are recovered as in MoGe, then a guided filter aligns depth and normals with the edges of the photo, so the background right next to a person does not light up. Each light adds brightness in linear light with the inverse square of its distance and the angle to the surface; areas that are in shadow in the photo get a stronger gain, otherwise a light would barely show there. Cast shadows are not computed yet. |
 | Skin retouch | OWLv2, Selfie Multiclass, Face Mesh | The models outline the facial skin (without eyes, brows, lips, nostrils and hairline). The spots themselves are found without AI: differences of Gaussians in brightness and redness at several sizes, with thresholds taken from the skin's own texture, then a radial profile of each candidate separates blemishes and moles from shadows and pores. A dark spot with a bright spot of similar size right next to it is a raised bump lit from the side and is retouched as one. Each spot is filled with skin texture from a nearby patch that fits its edge, and the color is smoothly matched to the edge. |
 | Faces | YuNet, SFace | YuNet finds faces (also small ones in group photos, by searching in tiles), SFace turns each aligned face into a vector. Similar vectors form a group. |
 
-Results that are expensive to compute (denoised image, repair patches, AI masks) are stored in
+Results that are expensive to compute (denoised image, repair patches, AI masks, relighting
+surface maps) are stored in
 the data folder and used by the pipeline like any other input. Models are unloaded after a
 few minutes without use.
 
@@ -837,6 +846,7 @@ of Windows, and the GPU build of ONNX Runtime needs the Microsoft Visual C++ Red
 | BioCLIP 2 | [Imageomics Institute](https://huggingface.co/imageomics/bioclip-2) (Gu et al., NeurIPS 2025); ONNX conversion for Lumenkorn | [Hugging Face](https://huggingface.co/DrayPrescot/bioclip2-onnx) | MIT |
 | DRUNet | Kai Zhang et al., [KAIR](https://github.com/cszn/KAIR) | KAIR releases | MIT |
 | LaMa | [Samsung AI](https://github.com/advimman/lama) | [OpenCV Model Zoo](https://github.com/opencv/opencv_zoo) | Apache-2.0 |
+| MoGe-2 (ViT-S with normals) | Ruicheng Wang et al., [Microsoft Research](https://github.com/microsoft/MoGe); image encoder [DINOv2](https://github.com/facebookresearch/dinov2) by Meta (Apache-2.0) | the authors' ONNX export on [Hugging Face](https://huggingface.co/Ruicheng/moge-2-vits-normal-onnx) | MIT |
 | 2xNomosUni Compact | Philip Hofmann ([Phhofm/models](https://github.com/Phhofm/models)); network SRVGGNetCompact from [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (Xintao Wang et al., BSD-3-Clause); converted to ONNX on your machine | [Hugging Face](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) | [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/) |
 | YuNet | Shiqi Yu et al. | OpenCV Model Zoo | MIT |
 | SFace | Yaoyao Zhong et al. | OpenCV Model Zoo | Apache-2.0 |
@@ -863,6 +873,8 @@ license only allows non-commercial use.
 - Laplacian pyramids (Burt and Adelson) for focus stacking.
 - Back-projection (Michal Irani and Shmuel Peleg), so that super resolution keeps the colors and
   brightness of the original.
+- The guided filter (Kaiming He, Jian Sun and Xiaoou Tang) and MoGe's recovery of focal length
+  and depth shift, for relighting.
 
 ### Development and testing
 [TypeScript](https://github.com/microsoft/TypeScript), [Vite](https://github.com/vitejs/vite),

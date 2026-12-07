@@ -16,6 +16,7 @@ use crate::params::DevelopParams;
 use crate::pipeline::{
     BASE_MAP, DEHAZE_MAP, DETAIL_MAP, RenderOptions, Tone, base_look, white_balance,
 };
+use crate::relight::GeoMap;
 use crate::source::{Source, SourceKind};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -173,9 +174,11 @@ struct U {
     oh: u32,
     crop_x: u32,
     crop_y: u32,
-    _p0: f32,
-    _p1: f32,
-    _p2: f32,
+    /// Neubelichtung (nur `prep`): vorhandenes Licht, Brennweite, Zahl der
+    /// Lampen; Größe der Oberflächenkarte in `mw`/`mh`
+    rl_amb: f32,
+    rl_focal: f32,
+    rl_n: u32,
     /// Dehaze −1…1, Dunsthelligkeit und Aufhellung (`pipeline::Haze`)
     dehaze: f32,
     haze: f32,
@@ -202,6 +205,7 @@ const F_BASE: u32 = 4;
 const F_DETAIL: u32 = 8;
 const F_PACK: u32 = 16;
 const F_WARP: u32 = 32;
+const F_RELIGHT: u32 = 64;
 
 #[derive(Clone, Copy)]
 enum P {
@@ -337,6 +341,10 @@ struct State {
     alphas: Vec<(Arc<Vec<f32>>, Buffer)>,
     /// Tabelle der Gradationskurve (`curve::CurveLut`) und ihr Puffer
     curve: Option<(Vec<f32>, Buffer)>,
+    /// Oberflächenkarte der Neubelichtung und ihr Puffer
+    geo: Option<(Arc<GeoMap>, Buffer)>,
+    /// Lampen der Neubelichtung (`relight::Setup::lights`) und ihr Puffer
+    lights: Option<(Vec<f32>, Buffer)>,
     tick: u64,
 }
 
@@ -475,6 +483,12 @@ fn shader_source() -> String {
         f("SHARPEN_GAIN", SHARPEN_GAIN),
         f("SHARPEN_THRESHOLD", SHARPEN_THRESHOLD),
         f("OVERLAY_OPACITY", OVERLAY_OPACITY),
+        f("FALLOFF_MAX", crate::relight::FALLOFF_MAX),
+        format!(
+            "const LIGHT_FLOATS: u32 = {}u;
+",
+            crate::relight::LIGHT_FLOATS
+        ),
         format!("const CURVE_LUT: u32 = {}u;\n", crate::curve::CURVE_LUT),
         format!("const CURVE_EACH: u32 = {}u;\n", crate::curve::MODE_EACH),
         format!(
@@ -698,6 +712,8 @@ impl Gpu {
                 uniform: None,
                 alphas: Vec::new(),
                 curve: None,
+                geo: None,
+                lights: None,
                 tick: 0,
             }),
         })
@@ -738,6 +754,8 @@ impl State {
         self.alphas.clear();
         self.uniform = None;
         self.curve = None;
+        self.geo = None;
+        self.lights = None;
     }
 
     /// Puffersatz für mindestens `n` Pixel (wiederverwendet oder neu).
@@ -1108,6 +1126,15 @@ impl<'a> Ctx<'a> {
 /// Maskenebene für die GPU: Index, aktiv, Überlagerung gewünscht, Alpha.
 type Layer = (usize, bool, bool, Arc<Vec<f32>>);
 
+/// Neubelichtung für `encode_global`: Karte und Lampen samt ihren Puffern
+#[derive(Clone, Copy)]
+struct Relit<'a, 'b> {
+    map: &'b GeoMap,
+    setup: &'b crate::relight::Setup,
+    geo: &'a Buffer,
+    lights: &'a Buffer,
+}
+
 /// Ausgabegröße und Fenster nach Drehen, Zuschneiden und Ausschnitt.
 struct OutGeometry {
     rot: u32,
@@ -1219,6 +1246,7 @@ impl Gpu {
             _ => None,
         };
         let curve = crate::curve::curve_setup(&p.tone_curve);
+        let relight = crate::pipeline::relight_for(p, opts, w, h);
 
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let val = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -1230,6 +1258,7 @@ impl Gpu {
             denoised,
             &layers,
             curve.as_ref().map(|c| &c.data),
+            relight.as_ref(),
         );
 
         let result = {
@@ -1243,7 +1272,26 @@ impl Gpu {
                 maps: &st.maps,
             };
             let lut = st.curve.as_ref().map(|(_, b)| b);
-            Self::encode_global(&mut cx, src, p, raw, denoised, curve.as_ref(), lut, set);
+            let rl = relight.as_ref().and_then(|(map, s)| {
+                let geo = st.geo.as_ref()?;
+                let lights = st.lights.as_ref()?;
+                Some(Relit {
+                    map,
+                    setup: s,
+                    geo: &geo.1,
+                    lights: &lights.1,
+                })
+            });
+            Self::encode_global(
+                &mut cx,
+                src,
+                p,
+                raw,
+                denoised,
+                (curve.as_ref(), lut),
+                rl,
+                set,
+            );
             let overlay = Self::encode_local(&mut cx, p, set, &layers, &alpha_idx, &st.alphas);
             let cur = Self::encode_finish(&mut cx, p, set, overlay);
             let (result, out_bytes) = Self::encode_output(&mut cx, p, set, cur, &geo, pack);
@@ -1272,6 +1320,7 @@ impl Gpu {
     /// Wählt den Puffersatz und lädt Quelle, entrauschte Fassung, Masken,
     /// Parameterpuffer und Gradationskurve hoch, soweit nicht schon da.
     /// Gibt Satznummer und je Maskenebene den Index in `st.alphas` zurück.
+    #[allow(clippy::too_many_arguments)]
     fn prepare_buffers(
         &self,
         st: &mut State,
@@ -1280,6 +1329,7 @@ impl Gpu {
         denoised: Option<(f32, &ImageF32)>,
         layers: &[Layer],
         curve: Option<&Vec<f32>>,
+        relight: Option<&(Arc<GeoMap>, crate::relight::Setup)>,
     ) -> (usize, Vec<usize>) {
         let n = src.image.width * src.image.height;
         let key = image_key(&src.image, ident);
@@ -1356,6 +1406,34 @@ impl Gpu {
             self.queue.write_buffer(&buf, 0, bytemuck::cast_slice(data));
             st.curve = Some((data.clone(), buf));
         }
+
+        // Neubelichtung: Oberflächenkarte (bleibt, solange es dieselbe ist) und Lampen
+        match relight {
+            Some((map, s)) => {
+                if st.geo.as_ref().is_none_or(|(k, _)| !Arc::ptr_eq(k, map)) {
+                    let buf = storage(&self.device, "oberflaeche", (map.texels.len() * 16) as u64);
+                    self.queue
+                        .write_buffer(&buf, 0, bytemuck::cast_slice(&map.texels));
+                    st.geo = Some((map.clone(), buf));
+                }
+                // Ohne Lampen ein Platzhalter (leere Puffer sind nicht erlaubt)
+                let data = if s.lights.is_empty() {
+                    vec![0.0; crate::relight::LIGHT_FLOATS]
+                } else {
+                    s.lights.clone()
+                };
+                if st.lights.as_ref().is_none_or(|(k, _)| *k != data) {
+                    let buf = storage(&self.device, "lampen", (data.len() * 4) as u64);
+                    self.queue
+                        .write_buffer(&buf, 0, bytemuck::cast_slice(&data));
+                    st.lights = Some((data, buf));
+                }
+            }
+            None => {
+                st.geo = None;
+                st.lights = None;
+            }
+        }
         (si, alpha_idx)
     }
 
@@ -1368,8 +1446,8 @@ impl Gpu {
         p: &DevelopParams,
         raw: bool,
         denoised: Option<(f32, &ImageF32)>,
-        curve: Option<&crate::curve::CurveLut>,
-        lut: Option<&'a Buffer>,
+        (curve, lut): (Option<&crate::curve::CurveLut>, Option<&'a Buffer>),
+        relight: Option<Relit<'a, '_>>,
         set: &'a Bufs,
     ) {
         let (w, h) = (cx.w, cx.h);
@@ -1391,6 +1469,16 @@ impl Gpu {
             u.flags |= F_DENOISE;
             u.denoise = amount;
             b.inb = Some(&dn.buf);
+        }
+        if let Some(r) = relight {
+            u.flags |= F_RELIGHT;
+            u.mw = r.map.width as u32;
+            u.mh = r.map.height as u32;
+            u.rl_amb = r.setup.ambient;
+            u.rl_focal = r.setup.focal;
+            u.rl_n = (r.setup.lights.len() / crate::relight::LIGHT_FLOATS) as u32;
+            b.fa = Some(r.geo);
+            b.fb = Some(r.lights);
         }
         cx.run(P::Prep, u, b, img2d(w, h));
 

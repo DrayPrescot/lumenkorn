@@ -16,6 +16,8 @@ import {
   type MaskLayer,
   type MaskShape,
   type LensSummary,
+  type Light,
+  MAX_LIGHTS,
   type Preset,
   type PromptPoint,
   type PersonPart,
@@ -147,7 +149,7 @@ class Develop {
   denoiseStrength = $state(50);
 
   /** Reiter im Entwickeln-Bereich */
-  tab = $state<"basic" | "masks" | "repair" | "crop">("basic");
+  tab = $state<"basic" | "masks" | "repair" | "light" | "crop">("basic");
 
   // --- Reparatur ---------------------------------------------------------
   /** Laufende Berechnung: Index der Reparatur und Fortschritt */
@@ -321,6 +323,7 @@ class Develop {
     this.loading = true;
     this.#history.clear();
     this.activeMask = null;
+    this.activeLight = null;
     this.tool = null;
     this.showOverlay = false;
     this.cropMode = false;
@@ -341,6 +344,7 @@ class Develop {
       const p = { ...clone(DEFAULT_PARAMS), ...(info.params ?? {}) };
       p.masks = (p.masks ?? []).map((m) => ({ ...m, adjust: { ...NEUTRAL_LOCAL, ...m.adjust } }));
       p.repairs = (p.repairs ?? []).map((r) => ({ ...r, result: r.result ?? null, resultKey: r.resultKey ?? null }));
+      p.relight = { ...DEFAULT_PARAMS.relight, ...p.relight, lights: p.relight?.lights ?? [] };
       this.params = p;
       this.#paramsFor = id;
       const json = JSON.stringify(p);
@@ -1014,6 +1018,84 @@ class Develop {
     } finally {
       this.repairing = null;
     }
+  }
+
+  // --- Licht ---------------------------------------------------------------
+  /** Ausgewählte Lampe im Reiter „Licht“ */
+  activeLight = $state<number | null>(null);
+  /** Die Oberfläche wird gerade geschätzt */
+  relightBusy = $state(false);
+
+  /** Neue Lampe. Beim ersten Mal schätzt die KI vorher die Oberfläche. */
+  async addLight() {
+    const id = this.imageId;
+    if (id === null || !this.ready || this.relightBusy) return;
+    if (this.params.relight.lights.length >= MAX_LIGHTS) return;
+    if (!this.params.relight.map && !(await this.computeRelightMap(false))) return;
+    if (this.imageId !== id || !this.ready) return;
+    const lights = this.params.relight.lights;
+    // Abwechselnd von links und rechts oben auf die Bildmitte
+    const left = lights.length % 2 === 0;
+    const light: Light = {
+      id: `l${Date.now().toString(36)}`,
+      name: t("Lampe {n}", { n: lights.length + 1 }),
+      enabled: true,
+      targetX: 0.5,
+      targetY: 0.45,
+      x: left ? 0.15 : 0.85,
+      y: 0.15,
+      distance: 1,
+      power: 0,
+      kelvin: 5500,
+      softness: 30,
+    };
+    lights.push(light);
+    this.activeLight = lights.length - 1;
+    this.schedule();
+    this.commit();
+  }
+
+  /** Oberfläche (neu) schätzen lassen; `commit`: eigener Verlaufsschritt.
+   *  Liefert, ob es geklappt hat. */
+  async computeRelightMap(commit = true): Promise<boolean> {
+    const id = this.imageId;
+    if (id === null || this.relightBusy) return false;
+    this.relightBusy = true;
+    const busy = t("Oberfläche wird berechnet …");
+    this.maskBusy = busy;
+    try {
+      const r = await api.relightMap(id);
+      if (this.imageId !== id || !this.ready) return false;
+      this.params.relight.map = r.map;
+      this.params.relight.focal = r.focal;
+      this.schedule();
+      if (commit) this.commit();
+      return true;
+    } catch (e) {
+      lib.notify(String(e), "error");
+      return false;
+    } finally {
+      this.relightBusy = false;
+      if (this.maskBusy === busy) this.maskBusy = null;
+    }
+  }
+
+  removeLight(index: number) {
+    this.params.relight.lights.splice(index, 1);
+    if (this.activeLight !== null) {
+      if (index === this.activeLight) this.activeLight = null;
+      else if (index < this.activeLight) this.activeLight--;
+    }
+    this.schedule();
+    this.commit();
+  }
+
+  /** Wert einer Lampe live setzen; `commit()` folgt beim Loslassen. */
+  setLight<K extends keyof Light>(index: number, key: K, value: Light[K]) {
+    const l = this.params.relight.lights[index];
+    if (!l) return;
+    l[key] = value;
+    this.schedule();
   }
 
   /** „Hautunreinheiten entfernen“: Gesichter durchsuchen, Stellen ausbessern

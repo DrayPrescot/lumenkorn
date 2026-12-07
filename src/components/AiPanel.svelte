@@ -59,6 +59,7 @@
     if (ps && !ps.ready) m.push("faces");
     if (!s.repairReady) m.push("repair");
     if (!s.animalsReady) m.push("animals");
+    if (!s.relightReady) m.push("relight");
     return m;
   });
   const missingIdle = $derived(missing.filter((c) => !lib.aiPending(c)));
@@ -348,6 +349,22 @@
             <strong>{mb(s.upscaleDownloadSize)}</strong>{t(") von Hugging Face und bereitet das Modell lokal vor.")}
           </p>
           <button class="btn primary" disabled={lib.aiPending("upscale")} onclick={() => download("upscale")}>{dlLabel("upscale", t("Super-Auflösung herunterladen"))}</button>
+        </div>
+      {/if}
+    {/if}
+
+    {#if s}
+      <div class="sep"></div>
+      <h4>{t("Neubelichtung")}</h4>
+      {#if s.relightReady}
+        <p class="muted">{t("Installiert: im Entwickeln-Modus unter „Licht“.")}</p>
+      {:else}
+        <div class="box">
+          <p>
+            {t("Schätzt Tiefe und Ausrichtung der Flächen im Foto, damit neue Lampen Gesichter und Dinge plastisch beleuchten. Lumenkorn lädt MoGe-2 (Microsoft Research, MIT-Lizenz, etwa")}
+            <strong>{mb(s.relightDownloadSize)}</strong>{t(") von Hugging Face.")}
+          </p>
+          <button class="btn primary" disabled={lib.aiPending("relight")} onclick={() => download("relight")}>{dlLabel("relight", t("Neubelichtung herunterladen"))}</button>
         </div>
       {/if}
     {/if}

@@ -17,6 +17,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
   eyes, brows, lips, nostrils and the hairline are left out. The spots are filled with skin
   texture from nearby and the color of their edge, without LaMa, so this works even when LaMa is
   not installed.
+- Relighting: the new **Light** tab in Develop places up to eight new lights in a photo. Drag
+  the light and the point it aims at on the image, and set strength (EV), distance, color
+  temperature and softness; a negative distance puts the light behind the subject for rim light.
+  **Existing light** darkens the photo so the new lights stand out. The first light runs the AI
+  model MoGe-2 (Microsoft Research, MIT, about 141 MB, downloaded on demand) once to estimate the
+  depth and orientation of every surface; the result is stored like an AI mask. Light falls off
+  with distance and the angle to the surface, computed in linear light right after white balance
+  and exposure, on the CPU and the GPU. Cast shadows are not computed yet.
 
 ## [1.2.17] – 2026-12-07
 

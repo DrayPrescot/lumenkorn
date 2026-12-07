@@ -19,6 +19,7 @@
 //! <daten>/ki/gesichter/yunet.onnx           (Gesichter finden)
 //! <daten>/ki/gesichter/sface.onnx           (Gesichter wiedererkennen)
 //! <daten>/ki/reparatur/lama.onnx            (LaMa, KI-Reparatur)
+//! <daten>/ki/licht/moge2-vits-normal.onnx  (MoGe-2, Oberfläche für die Neubelichtung)
 //! <daten>/ki/quellen.json                   (optional: eigene Download-Adressen)
 //! ```
 
@@ -89,6 +90,8 @@ pub enum Component {
     Animals,
     /// Super-Auflösung (2xNomosUni Compact)
     Upscale,
+    /// Oberfläche für die Neubelichtung (MoGe-2)
+    Relight,
 }
 
 impl Component {
@@ -192,6 +195,21 @@ fn default_repair() -> Vec<FileSpec> {
         format!("{OPENCV_ZOO}/inpainting_lama/inpainting_lama_2025jan.onnx"),
         92_591_623,
         "7df918ac3921d3daf0aae1d219776cf0dc4e4935f035af81841b40adcf74fdf2",
+    )]
+}
+
+pub fn relight_dir(data_dir: &Path) -> PathBuf {
+    ai_dir(data_dir).join("licht")
+}
+
+/// MoGe-2 ViT-S mit Normalen (Microsoft Research, MIT; Basis DINOv2, Apache-2.0),
+/// das offizielle ONNX-Modell der Autoren, fester Commit.
+fn default_relight() -> Vec<FileSpec> {
+    vec![FileSpec::pinned(
+        crate::surface::MODEL_FILE,
+        "https://huggingface.co/Ruicheng/moge-2-vits-normal-onnx/resolve/e50ffda41565591092adea54c6ac83d6212e1e23/model.onnx".into(),
+        140_852_051,
+        "24eacb5dc7a2c54c7bc98f7de085ffbed79ad006ea5b664c2c2cdc02ff3a52f0",
     )]
 }
 
@@ -339,6 +357,8 @@ pub struct Manifest {
     pub animals: Vec<FileSpec>,
     #[serde(default = "default_upscale")]
     pub upscale: Vec<FileSpec>,
+    #[serde(default = "default_relight")]
+    pub relight: Vec<FileSpec>,
 }
 
 fn default_masks() -> Vec<FileSpec> {
@@ -429,6 +449,7 @@ fn component_files(m: &Manifest, c: Component) -> &[FileSpec] {
         Component::Repair => &m.repair,
         Component::Animals => &m.animals,
         Component::Upscale => &m.upscale,
+        Component::Relight => &m.relight,
         Component::Webgpu => &[],
     }
 }
@@ -442,6 +463,7 @@ fn component_dir(data_dir: &Path, c: Component) -> PathBuf {
         Component::Repair => repair_dir(data_dir),
         Component::Animals => animals_dir(data_dir),
         Component::Upscale => upscale_dir(data_dir),
+        Component::Relight => relight_dir(data_dir),
         Component::Webgpu => accel::runtime_dir(&ai_dir(data_dir), Backend::Webgpu),
     }
 }
@@ -541,6 +563,7 @@ pub fn default_manifest() -> Manifest {
         repair: default_repair(),
         animals: default_animals(),
         upscale: default_upscale(),
+        relight: default_relight(),
     }
 }
 
@@ -602,7 +625,7 @@ fn check_url(url: &str, needs_https: bool) -> std::result::Result<(), String> {
 /// dürfen den Modellordner nicht verlassen, Adressen müssen http(s) sein.
 fn validate_manifest(m: &Manifest) -> std::result::Result<(), String> {
     let lists = [
-        &m.model, &m.masks, &m.denoise, &m.faces, &m.repair, &m.animals, &m.upscale,
+        &m.model, &m.masks, &m.denoise, &m.faces, &m.repair, &m.animals, &m.upscale, &m.relight,
     ];
     for f in lists.into_iter().flatten() {
         if !is_plain_name(&f.name) {
@@ -664,6 +687,9 @@ pub struct Status {
     /// Super-Auflösung installiert (das lokal erzeugte Modell)
     pub upscale_ready: bool,
     pub upscale_download_size: u64,
+    /// Oberflächenmodell für die Neubelichtung installiert
+    pub relight_ready: bool,
+    pub relight_download_size: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -748,6 +774,7 @@ pub fn status(data_dir: &Path) -> Status {
     let (faces_ready, faces_download_size) = need(Component::Faces);
     let (repair_ready, repair_download_size) = need(Component::Repair);
     let (animals_ready, animals_download_size) = need(Component::Animals);
+    let (relight_ready, relight_download_size) = need(Component::Relight);
     // Entrauschen: geladen wird die PyTorch-Datei, fertig ist es erst mit dem
     // daraus erzeugten ONNX-Modell – daher nicht über die Dateiliste.
     let denoise_ready = denoise_dir(data_dir).join(DENOISE_MODEL).is_file();
@@ -784,6 +811,8 @@ pub fn status(data_dir: &Path) -> Status {
     let order = accel::gpu_backends();
     gpu_runtimes.sort_by_key(|g| order.iter().position(|b| *b == g.backend));
     Status {
+        relight_ready,
+        relight_download_size,
         upscale_ready,
         upscale_download_size,
         animals_ready,

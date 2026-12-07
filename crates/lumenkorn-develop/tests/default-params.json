@@ -44,6 +44,12 @@
   "monochrome": false,
   "perspectiveHorizontal": 0.0,
   "perspectiveVertical": 0.0,
+  "relight": {
+    "ambient": 0.0,
+    "focal": 1.0,
+    "lights": [],
+    "map": null
+  },
   "repairs": [],
   "rotate": 0,
   "saturation": 0.0,

@@ -1,7 +1,7 @@
 //! KI im Hintergrund: Einstellungen, Modelle laden und entladen, Absturzschutz,
 //! Status. Die Teile: `analysis` (Schlagworte, Tierarten), `search` (Suchindex),
 //! `downloads`, `masks` (KI-Masken), `denoise` (Rauschreduzierung), `superres`
-//! (Super-Auflösung).
+//! (Super-Auflösung), `relight` (Oberfläche für die Neubelichtung).
 
 use crate::guard::{self, Guard, Stage};
 use crate::memory::Slot;
@@ -31,6 +31,7 @@ mod analysis;
 mod denoise;
 mod downloads;
 mod masks;
+mod relight;
 mod search;
 mod superres;
 
@@ -38,6 +39,7 @@ pub use analysis::*;
 pub use denoise::*;
 pub use downloads::*;
 pub use masks::*;
+pub use relight::*;
 pub use search::*;
 pub use superres::*;
 
@@ -105,6 +107,8 @@ pub struct AiState {
     detect_cache: Mutex<Option<(SamKey, parts::DetectCache)>>,
     denoiser: Mutex<Option<Arc<lumenkorn_ai::denoise::Denoiser>>>,
     upscaler: Mutex<Option<Arc<lumenkorn_ai::upscale::Upscaler>>>,
+    /// MoGe-2 (Oberfläche für die Neubelichtung)
+    surface: Mutex<Option<Arc<lumenkorn_ai::surface::Surface>>>,
     /// Ordner für Absturz-Markierungen (der KI-Ordner)
     pub(crate) guard_dir: PathBuf,
     /// Meldung, wenn Lumenkorn beim letzten Start abgestürzt ist
@@ -341,6 +345,7 @@ impl AiState {
             detect_cache: Mutex::new(None),
             denoiser: Mutex::new(None),
             upscaler: Mutex::new(None),
+            surface: Mutex::new(None),
         }
     }
 }
@@ -476,6 +481,9 @@ pub(crate) fn release_models(
         if drop_if_unused(&ai.mesh) {
             out.push("Face Mesh");
         }
+        if drop_if_unused(&ai.surface) {
+            out.push("MoGe-2");
+        }
         // Das SAM-Embedding gehört zum Modell und ist ohne es wertlos
         if ai.sam.locked().is_none() {
             *ai.sam_embedding.locked() = None;
@@ -521,6 +529,7 @@ fn unload_models(state: &AppState) {
     *state.ai.detect_cache.locked() = None;
     *state.ai.denoiser.locked() = None;
     *state.ai.upscaler.locked() = None;
+    *state.ai.surface.locked() = None;
 }
 
 /// Lädt Laufzeit und Modell beim ersten Bedarf.

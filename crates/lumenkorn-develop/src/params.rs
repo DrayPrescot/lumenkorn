@@ -90,6 +90,116 @@ pub struct DevelopParams {
 
     /// KI-Reparaturen (Bereiche aus der Umgebung neu füllen), in Reihenfolge.
     pub repairs: Vec<RepairLayer>,
+
+    /// Neubelichtung: zusätzliche Lampen (siehe [`crate::relight`]).
+    pub relight: Relight,
+}
+
+/// Neubelichtung: Lampen, die das Foto mithilfe einer vom Modell geschätzten
+/// Oberflächenkarte (Richtung der Fläche und Entfernung je Pixel) aufhellen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Relight {
+    /// ID der Oberflächenkarte (Datei im Maskenordner); `None` = noch nicht berechnet
+    pub map: Option<String>,
+    /// Brennweite, mit der die Karte entstand, in Einheiten der langen Bildkante
+    pub focal: f32,
+    /// Vorhandenes Licht in Blendenstufen, −5…0: dunkelt die Szene ab, damit
+    /// die neuen Lampen wirken
+    pub ambient: f32,
+    pub lights: Vec<Light>,
+}
+
+impl Default for Relight {
+    fn default() -> Self {
+        Self {
+            map: None,
+            focal: 1.0,
+            ambient: 0.0,
+            lights: vec![],
+        }
+    }
+}
+
+/// Eine Lampe der Neubelichtung. Lage im Bild wie bei Masken normiert (vor
+/// Drehen und Zuschnitt).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Light {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    /// Beleuchteter Punkt, 0…1: Seine Entfernung bestimmt, wie tief im Raum
+    /// die Lampe steht
+    pub target_x: f32,
+    pub target_y: f32,
+    /// Wo die Lampe im Bild erscheint, −1…2 (darf außerhalb des Bildes liegen)
+    pub x: f32,
+    pub y: f32,
+    /// So weit steht die Lampe vor dem Ziel (Meter, zur Kamera hin), −5…10;
+    /// negativ: dahinter (Gegenlicht)
+    pub distance: f32,
+    /// Stärke in Blendenstufen, −4…4
+    pub power: f32,
+    /// Lichtfarbe in Kelvin, 2000…12000; 5500 wirkt neutral
+    pub kelvin: f32,
+    /// Weichheit 0…100: Wie weit das Licht um Rundungen herumreicht
+    pub softness: f32,
+}
+
+impl Default for Light {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            enabled: true,
+            target_x: 0.5,
+            target_y: 0.5,
+            x: 0.2,
+            y: 0.2,
+            distance: 1.0,
+            power: 0.0,
+            kelvin: 5500.0,
+            softness: 30.0,
+        }
+    }
+}
+
+/// Höchstzahl der Lampen (CPU und GPU)
+pub const MAX_LIGHTS: usize = 8;
+
+impl Relight {
+    /// Wirkt etwas? Ohne Oberflächenkarte nie.
+    pub fn is_active(&self) -> bool {
+        self.map.is_some() && (self.ambient != 0.0 || self.lights.iter().any(|l| l.enabled))
+    }
+
+    fn sanitized(&self) -> Self {
+        let c = |v: f32, lo: f32, hi: f32, d: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
+        Self {
+            map: self.map.clone().filter(|id| crate::repair::valid_id(id)),
+            focal: c(self.focal, 0.05, 20.0, 1.0),
+            ambient: c(self.ambient, -5.0, 0.0, 0.0),
+            lights: self
+                .lights
+                .iter()
+                .take(MAX_LIGHTS)
+                .map(|l| Light {
+                    id: l.id.clone(),
+                    name: l.name.clone(),
+                    enabled: l.enabled,
+                    target_x: c(l.target_x, 0.0, 1.0, 0.5),
+                    target_y: c(l.target_y, 0.0, 1.0, 0.5),
+                    x: c(l.x, -1.0, 2.0, 0.2),
+                    y: c(l.y, -1.0, 2.0, 0.2),
+                    distance: c(l.distance, -5.0, 10.0, 1.0),
+                    power: c(l.power, -4.0, 4.0, 0.0),
+                    kelvin: c(l.kelvin, 2000.0, 12000.0, 5500.0),
+                    softness: c(l.softness, 0.0, 100.0, 30.0),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// Anzahl der HSL-Farbbereiche: Rot, Orange, Gelb, Grün, Aquamarin, Blau,
@@ -696,6 +806,7 @@ impl Default for DevelopParams {
             masks: vec![],
             denoise: None,
             repairs: vec![],
+            relight: Relight::default(),
         }
     }
 }
@@ -804,6 +915,7 @@ impl DevelopParams {
                     method: r.method,
                 })
                 .collect(),
+            relight: self.relight.sanitized(),
         }
     }
 
@@ -833,7 +945,8 @@ impl DevelopParams {
     /// „Vorherige“). Nur die gewählten Gruppen; alles andere bleibt, wie es ist.
     ///
     /// Nie übertragen wird, was an Dateien des Ursprungsfotos hängt:
-    /// KI-Rauschreduzierung, KI-Reparaturen und KI-Masken (Motiv, Himmel …).
+    /// KI-Rauschreduzierung, KI-Reparaturen, KI-Masken (Motiv, Himmel …) und
+    /// die Neubelichtung (ihre Oberflächenkarte gehört zum Foto).
     /// Masken aus Verlauf, Radial und Pinsel sind normiert und passen überall.
     pub fn transfer_from(&self, src: &DevelopParams, g: TransferGroups) -> DevelopParams {
         let mut out = self.clone();

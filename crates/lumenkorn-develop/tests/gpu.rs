@@ -6,16 +6,50 @@
 //!     LUMENKORN_GPU_SOFTWARE=1 cargo test -p lumenkorn-develop --test gpu
 
 use lumenkorn_develop::gpu::{self, Rendered};
+use lumenkorn_develop::relight::{GeoMap, oct_encode};
 use lumenkorn_develop::{
-    Crop, DenoiseRef, DevelopParams, GrayMask, ImageF32, LocalAdjust, MaskLayer, MaskShape,
-    MaskSource, RenderOptions, Source, SourceKind, Stroke, render_with,
+    Crop, DenoiseRef, DevelopParams, GrayMask, ImageF32, Light, LocalAdjust, MaskLayer, MaskShape,
+    MaskSource, Relight, RenderOptions, Source, SourceKind, Stroke, render_with,
 };
 use std::sync::Arc;
 
-struct OneMask(Arc<GrayMask>);
+struct OneMask(Arc<GrayMask>, Arc<GeoMap>);
 impl MaskSource for OneMask {
     fn get(&self, id: &str) -> Option<Arc<GrayMask>> {
         (id == "motiv").then(|| self.0.clone())
+    }
+    fn geometry(&self, id: &str) -> Option<Arc<GeoMap>> {
+        (id == "flaeche").then(|| self.1.clone())
+    }
+}
+
+/// Oberflächenkarte: Kugel vor einer Wand, mit Himmel oben links und
+/// wechselndem Ausgleich (kleiner als das Bild, wird gemischt).
+fn geo_map() -> GeoMap {
+    let (w, h) = (48, 36);
+    let mut texels = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            let (u, v) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+            let (dx, dy) = ((u - 0.55) / 0.3, (v - 0.5) / 0.4);
+            let r2 = dx * dx + dy * dy;
+            let (n, z) = if r2 < 1.0 {
+                let nz = (1.0 - r2).sqrt();
+                ([dx, dy, -nz], 2.0 - 0.4 * nz)
+            } else if u + v < 0.4 {
+                ([0.0, 0.0, -1.0], lumenkorn_develop::relight::FAR)
+            } else {
+                ([0.2, -0.1, -0.97], 6.0 + 2.0 * u)
+            };
+            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            let e = oct_encode(n.map(|c| c / l));
+            texels.push([e[0], e[1], z, 0.6 + 0.8 * v]);
+        }
+    }
+    GeoMap {
+        width: w,
+        height: h,
+        texels,
     }
 }
 
@@ -60,6 +94,37 @@ fn gpu_or_skip() -> Option<&'static gpu::Gpu> {
 
 fn cases() -> Vec<(&'static str, DevelopParams)> {
     let d = DevelopParams::default;
+    let relight = Relight {
+        map: Some("flaeche".into()),
+        focal: 0.9,
+        ambient: -1.2,
+        lights: vec![
+            Light {
+                id: "a".into(),
+                target_x: 0.55,
+                target_y: 0.5,
+                x: 0.15,
+                y: 0.2,
+                distance: 0.8,
+                power: 1.0,
+                kelvin: 3200.0,
+                softness: 40.0,
+                ..Default::default()
+            },
+            Light {
+                id: "b".into(),
+                target_x: 0.6,
+                target_y: 0.45,
+                x: 1.2,
+                y: 0.4,
+                distance: -0.6,
+                power: 2.0,
+                kelvin: 8000.0,
+                softness: 0.0,
+                ..Default::default()
+            },
+        ],
+    };
     let linear = MaskLayer {
         shapes: vec![MaskShape::Linear {
             x0: 0.5,
@@ -354,6 +419,31 @@ fn cases() -> Vec<(&'static str, DevelopParams)> {
             },
         ),
         (
+            "Neubelichtung",
+            DevelopParams {
+                relight: relight.clone(),
+                ..d()
+            },
+        ),
+        (
+            "Neubelichtung, nur vorhandenes Licht, gedreht und zugeschnitten",
+            DevelopParams {
+                relight: Relight {
+                    lights: vec![],
+                    ambient: -0.7,
+                    ..relight.clone()
+                },
+                rotate: 1,
+                crop: Some(Crop {
+                    x: 0.1,
+                    y: 0.05,
+                    w: 0.7,
+                    h: 0.9,
+                }),
+                ..d()
+            },
+        ),
+        (
             "Alles zusammen",
             DevelopParams {
                 exposure: 0.4,
@@ -370,6 +460,7 @@ fn cases() -> Vec<(&'static str, DevelopParams)> {
                     id: "x".into(),
                     amount: 60.0,
                 }),
+                relight,
                 ..d()
             },
         ),
@@ -393,7 +484,7 @@ fn gpu_matches_cpu() {
             })
             .collect(),
     };
-    let store = OneMask(Arc::new(mask));
+    let store = OneMask(Arc::new(mask), Arc::new(geo_map()));
 
     for kind in [SourceKind::Raster, SourceKind::Raw] {
         let src = source(kind, 301, 203);

@@ -28,6 +28,7 @@ mod onnx_writer;
 pub mod parts;
 pub mod runtime;
 pub mod segment;
+pub mod surface;
 pub mod tagger;
 pub mod tokenizer;
 pub mod torch_legacy;

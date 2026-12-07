@@ -8,6 +8,7 @@
   import ColorGradeSection from "./ColorGradeSection.svelte";
   import CurveSection from "./CurveSection.svelte";
   import RepairPanel from "./RepairPanel.svelte";
+  import LightPanel from "./LightPanel.svelte";
   import Icon from "./Icon.svelte";
   import Slider from "./Slider.svelte";
   import { frameSize } from "../lib/frame";
@@ -109,11 +110,12 @@
   }
 
   // --- Reiter ----------------------------------------------------------------
-  type Tab = "basic" | "masks" | "repair" | "crop";
+  type Tab = "basic" | "masks" | "repair" | "light" | "crop";
   const tabs: { id: Tab; label: string; title: string }[] = [
     { id: "basic", label: t("Basis"), title: t("Licht, Farbe, Details, Rauschreduzierung") },
     { id: "masks", label: t("Masken"), title: t("Lokale Anpassungen") },
     { id: "repair", label: t("Reparatur"), title: t("Störendes mit KI entfernen") },
+    { id: "light", label: t("Licht"), title: t("Neue Lampen ins Foto setzen") },
     { id: "crop", label: t("Zuschnitt"), title: withKey(t("Zuschneiden, Geraderichten, Drehen"), "crop") },
   ];
 
@@ -220,7 +222,7 @@
   <div class="tabs" role="tablist" aria-label={t("Bearbeitung")}>
     {#each tabs as tab (tab.id)}
       <button role="tab" aria-selected={dev.tab === tab.id} class:on={dev.tab === tab.id} title={tab.title} onclick={() => setTab(tab.id)}>
-        {tab.label}{#if tab.id === "masks" && dev.params.masks.length}<span class="count">{dev.params.masks.length}</span>{/if}{#if tab.id === "repair" && dev.params.repairs.length}<span class="count">{dev.params.repairs.length}</span>{/if}
+        {tab.label}{#if tab.id === "masks" && dev.params.masks.length}<span class="count">{dev.params.masks.length}</span>{/if}{#if tab.id === "repair" && dev.params.repairs.length}<span class="count">{dev.params.repairs.length}</span>{/if}{#if tab.id === "light" && dev.params.relight.lights.length}<span class="count">{dev.params.relight.lights.length}</span>{/if}
       </button>
     {/each}
   </div>
@@ -229,6 +231,8 @@
     <MaskPanel />
   {:else if dev.tab === "repair"}
     <RepairPanel />
+  {:else if dev.tab === "light"}
+    <LightPanel />
   {:else if dev.tab === "crop"}
     {@render cropSection()}
   {:else}
@@ -471,13 +475,16 @@
     z-index: 2;
     display: flex;
     gap: 2px;
-    padding: 6px 12px;
+    padding: 6px 8px;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
   }
+  /* Breite nach Inhalt: Fünf gleich breite Reiter passen nicht in die Leiste */
   .tabs button {
-    flex: 1;
-    padding: 5px 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    padding: 5px 4px;
     border-radius: var(--radius-s);
     color: var(--muted);
     font-size: var(--step--1);
@@ -493,8 +500,8 @@
     box-shadow: inset 0 -2px 0 var(--accent);
   }
   .count {
-    margin-left: 5px;
-    padding: 0 5px;
+    margin-left: 4px;
+    padding: 0 4px;
     border-radius: 8px;
     background: var(--line);
     font-size: 10px;

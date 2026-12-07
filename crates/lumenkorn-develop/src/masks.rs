@@ -42,6 +42,11 @@ impl GrayMask {
 /// Liefert gespeicherte Modellmasken anhand ihrer ID.
 pub trait MaskSource: Sync {
     fn get(&self, mask_id: &str) -> Option<Arc<GrayMask>>;
+
+    /// Oberflächenkarte der Neubelichtung (liegt bei den Masken).
+    fn geometry(&self, _map_id: &str) -> Option<Arc<crate::relight::GeoMap>> {
+        None
+    }
 }
 
 /// Keine Modellmasken verfügbar (z. B. in Tests).

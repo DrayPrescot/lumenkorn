@@ -222,8 +222,9 @@ mod tests {
     fn develop_settings_description_names_every_field() {
         let tool = set_develop_settings_tool();
         let text = tool["description"].as_str().unwrap();
-        // Masken über `add_mask`; Rauschreduzierung, Reparaturen und Version nicht über MCP
-        let elsewhere = ["version", "masks", "denoise", "repairs"];
+        // Masken über `add_mask`; Rauschreduzierung, Reparaturen, Neubelichtung (braucht
+        // die Oberflächenkarte aus der App) und Version nicht über MCP
+        let elsewhere = ["version", "masks", "denoise", "repairs", "relight"];
         let defaults = serde_json::to_value(DevelopParams::default()).unwrap();
         let missing: Vec<&String> = defaults
             .as_object()

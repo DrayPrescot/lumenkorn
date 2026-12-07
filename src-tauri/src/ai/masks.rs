@@ -22,6 +22,19 @@ pub(super) fn segmentation_input_at(
     id: i64,
     edge: u32,
 ) -> Result<image::DynamicImage, Error> {
+    let img = unedited(state, id, edge)?;
+    Ok(image::DynamicImage::ImageRgb8(
+        lumenkorn_develop::output::to_rgb8(&img),
+    ))
+}
+
+/// Das Foto unbearbeitet entwickelt (sRGB-kodiert, 0…1), mindestens `edge`
+/// an der langen Kante, sofern das Original so groß ist.
+pub(super) fn unedited(
+    state: &AppState,
+    id: i64,
+    edge: u32,
+) -> Result<lumenkorn_develop::ImageF32, Error> {
     let src = crate::develop::load_proxy(state, id, edge as usize)?;
     // Masken entstehen auf dem Bild, wie es angezeigt wird – mit oder ohne
     // Objektivkorrektur
@@ -29,10 +42,7 @@ pub(super) fn segmentation_input_at(
         lens_correction: crate::develop::lens_setting(state, id),
         ..Default::default()
     };
-    let img = lumenkorn_develop::render(&src, &p);
-    Ok(image::DynamicImage::ImageRgb8(
-        lumenkorn_develop::output::to_rgb8(&img),
-    ))
+    Ok(lumenkorn_develop::render(&src, &p))
 }
 
 pub(super) fn masks_needed(state: &AppState) -> Result<(), Error> {

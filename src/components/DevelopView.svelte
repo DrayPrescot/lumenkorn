@@ -6,6 +6,7 @@
   import { lib } from "../lib/store.svelte";
   import Filmstrip from "./Filmstrip.svelte";
   import MaskOverlay from "./MaskOverlay.svelte";
+  import LightOverlay from "./LightOverlay.svelte";
   import HslPicker from "./HslPicker.svelte";
   import CropOverlay from "./CropOverlay.svelte";
   import ZoomView from "./ZoomView.svelte";
@@ -127,6 +128,8 @@
           <CropOverlay {stageW} {stageH} {imgW} {imgH} {view} />
         {:else if dev.hslPick && dev.tab === "basic" && !before && !dev.loading}
           <HslPicker {stageW} {stageH} {imgW} {imgH} {view} />
+        {:else if dev.tab === "light" && !before && !dev.loading}
+          {#if dev.params.relight.map}<LightOverlay {stageW} {stageH} {imgW} {imgH} {view} />{/if}
         {:else if !before && !dev.loading}
           <MaskOverlay {stageW} {stageH} {imgW} {imgH} {view} />
         {/if}

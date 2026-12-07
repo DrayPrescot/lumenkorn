@@ -49,6 +49,7 @@ pub mod output;
 pub mod params;
 pub mod pipeline;
 pub mod raster;
+pub mod relight;
 pub mod repair;
 pub mod retouch;
 pub mod source;
@@ -98,9 +99,9 @@ pub use image_f32::ImageF32;
 pub use lens::{LensProfile, LensSummary};
 pub use masks::{GrayMask, MaskSource, NoMasks};
 pub use params::{
-    ColorGrade, ColorSample, Crop, DenoiseRef, DevelopParams, GradeWheel, HSL_BANDS, Hsl,
-    LocalAdjust, MaskLayer, MaskShape, PromptPoint, RepairLayer, RepairMethod, Stroke, ToneCurve,
-    TransferGroups,
+    ColorGrade, ColorSample, Crop, DenoiseRef, DevelopParams, GradeWheel, HSL_BANDS, Hsl, Light,
+    LocalAdjust, MaskLayer, MaskShape, PromptPoint, Relight, RepairLayer, RepairMethod, Stroke,
+    ToneCurve, TransferGroups,
 };
 pub use pipeline::{RenderOptions, render, render_auto, render_auto_rgb8, render_with};
 pub use source::{Source, SourceKind};

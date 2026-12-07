@@ -51,6 +51,9 @@ fn referenced(p: &DevelopParams, out: &mut HashSet<String>) {
             out.insert(id.clone());
         }
     }
+    if let Some(id) = &p.relight.map {
+        out.insert(id.clone());
+    }
     out.extend(p.raster_mask_ids());
 }
 
@@ -103,15 +106,30 @@ pub fn plan_foreign_refs(rows: Vec<(i64, i64, String)>) -> Result<Vec<EditFix>> 
         let own = format!("{image_id}-");
         let foreign = |id: &str| !id.starts_with(&own);
         let foreign_shape = |s: &lumenkorn_develop::MaskShape| matches!(s, lumenkorn_develop::MaskShape::Raster { mask_id, .. } if foreign(mask_id));
-        let before = (p.denoise.is_some(), p.masks.len(), p.repairs.len());
+        let before = (
+            p.denoise.is_some(),
+            p.masks.len(),
+            p.repairs.len(),
+            p.relight.map.is_some(),
+        );
         if p.denoise.as_ref().is_some_and(|d| foreign(&d.id)) {
             p.denoise = None;
+        }
+        if p.relight.map.as_deref().is_some_and(foreign) {
+            p.relight.map = None;
         }
         p.masks.retain(|m| !m.shapes.iter().any(foreign_shape));
         p.repairs.retain(|r| {
             !r.result.as_deref().is_some_and(foreign) && !r.shapes.iter().any(foreign_shape)
         });
-        if before != (p.denoise.is_some(), p.masks.len(), p.repairs.len()) {
+        if before
+            != (
+                p.denoise.is_some(),
+                p.masks.len(),
+                p.repairs.len(),
+                p.relight.map.is_some(),
+            )
+        {
             fixed.push((edit_id, image_id, json, serde_json::to_string(&p)?));
         }
     }
@@ -430,7 +448,8 @@ mod tests {
         let ids = crate::catalog::tests_support::insert_dummy_images(&mut cat, 2);
         let p = DevelopParams::from_json(&serde_json::json!({
             "denoise": { "id": "1-dn-a", "amount": 80.0 },
-            "masks": [{ "id": "m", "shapes": [{ "type": "raster", "maskId": "1-sky-b", "kind": "sky" }] }]
+            "masks": [{ "id": "m", "shapes": [{ "type": "raster", "maskId": "1-sky-b", "kind": "sky" }] }],
+            "relight": { "map": "1-licht-c", "lights": [{ "id": "l" }] }
         }));
         cat.save_develop(&[ids[0]], &p).unwrap();
         cat.create_snapshot(ids[0], "s").unwrap();
@@ -439,6 +458,7 @@ mod tests {
             .unwrap();
         let live = cat.live().unwrap();
         assert!(live.files.contains("1-dn-a") && live.files.contains("1-sky-b"));
+        assert!(live.files.contains("1-licht-c"), "Oberflächenkarte bleibt");
         assert_eq!(live.images.len(), 2);
     }
 
@@ -454,7 +474,8 @@ mod tests {
                 "masks": [
                     { "id": "r", "shapes": [{ "type": "radial", "cx": 0.5, "cy": 0.5, "rx": 0.2, "ry": 0.2 }] },
                     { "id": "k", "shapes": [{ "type": "raster", "maskId": format!("{owner}-sky-y"), "kind": "sky" }] }
-                ]
+                ],
+                "relight": { "map": format!("{owner}-licht-z"), "ambient": -1.0 }
             }))
         };
         cat.save_develop(&[a], &edit(a)).unwrap();
@@ -462,6 +483,7 @@ mod tests {
         assert_eq!(cat.drop_foreign_refs().unwrap(), 1);
         let pb = cat.develop_params(b).unwrap();
         assert!(pb.denoise.is_none());
+        assert!(pb.relight.map.is_none(), "fremde Oberflächenkarte entfernt");
         assert_eq!(pb.masks.len(), 1, "Radialmaske bleibt");
         assert_eq!(pb.exposure, 0.5);
         assert!(

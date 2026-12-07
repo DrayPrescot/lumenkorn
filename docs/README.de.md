@@ -344,6 +344,7 @@ Weitere Reiter:
 
 - **Masken:** lokale Anpassungen, siehe unten.
 - **Reparatur:** Störendes mit KI entfernen, Hautunreinheiten in Porträts ausbessern.
+- **Licht:** neue Lampen ins Foto setzen und das vorhandene Licht abdunkeln, siehe „Neubelichtung“.
 - **Zuschnitt:** Zuschneiden mit Drittel-Raster und festen Seitenverhältnissen (Original, 1:1, 4:5,
   3:2, 16:9, per ⇄ hoch oder quer), Geraderichten bis ±45° ohne leere Ecken, mit **Auto**: Lumenkorn
   sucht Horizont und gerade Kanten und schlägt die Korrektur vor. **Perspektive** senkrecht und
@@ -470,6 +471,7 @@ einem Absturz. „Nein, nicht mehr fragen“ merkt es sich.
 | Rauschreduzierung | DRUNet | ca. 130 MB |
 | Reparatur | LaMa | ca. 93 MB |
 | Super-Auflösung | 2xNomosUni Compact | ca. 2,4 MB |
+| Neubelichtung | MoGe-2 (ViT-S) | ca. 141 MB |
 | Tierarten genauer (optional) | BioCLIP 2 mit Tierarten-Liste | ca. 620 MB |
 | Personen | YuNet, SFace | ca. 39 MB |
 | Grafikkarte für die KI | ONNX Runtime WebGPU | ca. 25 MB |
@@ -571,6 +573,28 @@ Stelle passend aus dem Bild.
   Gefüllt wird mit Hautstruktur aus der Nähe und
   der Farbe des Randes, ohne LaMa. Die Stellen landen als Pinselpunkte in einer eigenen Reparatur
   und lassen sich mit dem Pinsel ergänzen oder wegradieren.
+
+### Neubelichtung
+
+Im Reiter **Licht**. Setzt neue Lampen ins Foto, etwa ein warmes Licht von der Seite auf ein
+Gesicht, und dunkelt auf Wunsch das vorhandene Licht ab.
+
+- **Lampe** legt ein neues Licht an, bis zu acht. Beim ersten Mal schätzt MoGe-2, wo jeder Bildpunkt
+  im Raum liegt und wohin seine Fläche zeigt. Das dauert einige Sekunden und geschieht einmal je
+  Foto; die Karte liegt wie eine KI-Maske im Datenordner.
+- Auf dem Bild zieht man den Kreis (die Lampe) und das Kreuz (den beleuchteten Punkt). Die Lampe darf
+  außerhalb des Bildes stehen. **Abstand** ist die Entfernung vor dem beleuchteten Punkt in Metern;
+  ein negativer Abstand stellt die Lampe dahinter, für Gegen- und Kantenlicht.
+- **Stärke** in Blendenstufen, **Farbe** in Kelvin (5500 K ist neutral), **Weichheit** lässt das
+  Licht weiter um Rundungen greifen. **Vorhandenes Licht** dunkelt das Foto ab, damit die neuen Lampen
+  mehr Gewicht bekommen.
+- Gerechnet wird im linearen Licht direkt nach Weißabgleich und Belichtung: Die Helligkeit fällt mit
+  dem Quadrat der Entfernung ab, Flächen, die von der Lampe wegzeigen, bleiben dunkel. Lumenkorn hellt
+  die vorhandenen Bildpunkte auf; Stellen, die im Foto im Schatten liegen, bekommen dabei mehr
+  Verstärkung, sonst bliebe eine Lampe dort fast wirkungslos.
+- Damit der Hintergrund dicht neben einer Person nicht mitleuchtet, richtet ein geführter Filter die
+  Karte an den Kanten des Fotos aus. Schatten, die ein Gegenstand auf einen anderen wirft, entstehen
+  noch nicht.
 
 ### Personen
 
@@ -845,6 +869,7 @@ Die Reihenfolge ist fest:
 | Stufe | Arbeitsraum |
 |---|---|
 | Weißabgleich, Belichtung | linear, szenenbezogen |
+| Neubelichtung (Lampen) | linear, szenenbezogen |
 | Sigmoid-Tonwertzuordnung (nur RAW) | Szene → Anzeige |
 | Objektivkorrektur (nur RAW) | linear, vor allem anderen |
 | Dunst entfernen | anzeigebezogen |
@@ -872,7 +897,8 @@ funktioniert also auch ohne, und für jede Plattform kann die passende Fassung h
 werden: beide Fassungen (CPU und WebGPU) als offizielle Pakete von PyPI, geprüft per SHA-256. Weil die WebGPU-Laufzeit nicht zwei Modelle gleichzeitig
 rechnen lässt, kommen Rechnungen auf der GPU nacheinander dran.
 
-Aufwendige Ergebnisse (entrauschtes Bild, Reparatur-Flicken, KI-Masken) liegen im Datenordner und
+Aufwendige Ergebnisse (entrauschtes Bild, Reparatur-Flicken, KI-Masken, Oberflächenkarten der
+Neubelichtung) liegen im Datenordner und
 fließen wie jede andere Eingabe in die Pipeline ein. Modelle werden nach einigen Minuten ohne Nutzung
 aus dem Speicher entladen; ein Modell, das gerade rechnet, nie.
 
@@ -1012,6 +1038,7 @@ Nominatim. Der Hinweis „© OpenStreetMap contributors“ steht auf der Karte.
 | BioCLIP 2 | [Imageomics Institute](https://huggingface.co/imageomics/bioclip-2) (Gu u. a., NeurIPS 2025), ONNX-Umwandlung für Lumenkorn | [Hugging Face](https://huggingface.co/DrayPrescot/bioclip2-onnx) | MIT |
 | DRUNet | Kai Zhang u. a., [KAIR](https://github.com/cszn/KAIR) | Releases von KAIR | MIT |
 | LaMa | [Samsung AI](https://github.com/advimman/lama) | [OpenCV Model Zoo](https://github.com/opencv/opencv_zoo) | Apache-2.0 |
+| MoGe-2 (ViT-S mit Normalen) | Ruicheng Wang u. a., [Microsoft Research](https://github.com/microsoft/MoGe); Bildteil [DINOv2](https://github.com/facebookresearch/dinov2) von Meta (Apache-2.0) | ONNX-Export der Autoren auf [Hugging Face](https://huggingface.co/Ruicheng/moge-2-vits-normal-onnx) | MIT |
 | 2xNomosUni Compact | Philip Hofmann ([Phhofm/models](https://github.com/Phhofm/models)), Netz SRVGGNetCompact aus [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (Xintao Wang u. a., BSD-3-Clause); auf deinem Rechner nach ONNX umgewandelt | [Hugging Face](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) | [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/deed.de) |
 | YuNet | Shiqi Yu u. a. | OpenCV Model Zoo | MIT |
 | SFace | Yaoyao Zhong u. a. | OpenCV Model Zoo | Apache-2.0 |
@@ -1026,7 +1053,8 @@ Markesteijn-Demosaicing für X-Trans (Frank Markesteijn, über rawler), Oklab/Ok
 Prior (Kaiming He u. a.) als Grundlage für „Dunst entfernen“, Harris-Ecken, BRIEF, RANSAC und
 Hartley-Normierung zum Ausrichten, Laplace-Pyramiden (Burt und Adelson) für Focus Stacking,
 Rückprojektion (Michal Irani und Shmuel Peleg), damit die Super-Auflösung Farben und Helligkeit
-des Originals behält.
+des Originals behält, der geführte Filter (Kaiming He, Jian Sun und Xiaoou Tang) und die Schätzung
+von Brennweite und Tiefenverschiebung aus MoGe für die Neubelichtung.
 
 **Zum Entwickeln und Testen:** [TypeScript](https://github.com/microsoft/TypeScript),
 [Vite](https://github.com/vitejs/vite), [svelte-check](https://github.com/sveltejs/language-tools),
@@ -1138,6 +1166,8 @@ npm run tauri android dev
   berechnet.
 - Panoramen über volle 360° gehen noch nicht; Aufnahmen brauchen etwa 20 % Überlappung. Wurde die
   Kamera nicht um den Objektiv-Drehpunkt geschwenkt, zeigen sich im Nahbereich Doppelkonturen.
+- Die Neubelichtung wirft noch keine Schatten von einem Gegenstand auf einen anderen. Kantenlicht von
+  hinten zeigt bei großer Stärke einen schmalen Saum am Umriss.
 - Zusammenfügen rechnet in voller Auflösung auf der CPU. Eine HDR-Reihe aus drei 24-MP-RAWs braucht
   etwa 1–2 GB Arbeitsspeicher, Panoramen sind auf 150 MP begrenzt.
 

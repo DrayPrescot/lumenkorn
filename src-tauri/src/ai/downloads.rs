@@ -129,7 +129,11 @@ pub(super) fn download_one(
         }
         (
             Ok(()),
-            Component::Masks | Component::Denoise | Component::Repair | Component::Upscale,
+            Component::Masks
+            | Component::Denoise
+            | Component::Repair
+            | Component::Upscale
+            | Component::Relight,
         ) => ensure_runtime(state).err().map(|e| e.to_string()),
         // Tierarten: schon analysierte Fotos im Hintergrund nachbestimmen
         (Ok(()), Component::Animals) => {

@@ -110,6 +110,8 @@ pub fn params_for_result(params: &DevelopParams) -> DevelopParams {
     p.denoise = None;
     p.repairs.clear();
     p.lens_correction = false;
+    // Die Oberflächenkarte gehört zum Original; Licht im Ergebnis neu setzen
+    p.relight = Default::default();
     p
 }
 

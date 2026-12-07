@@ -570,19 +570,31 @@ fn render_sanitized(
     // --- Szenenbezogene Stufen und Kodierung -------------------------------
     let wb = global_white_balance(p, src.as_shot_kelvin);
     let gain = exposure_gain(p, src);
-    img.data.par_iter_mut().for_each(|px| {
-        let mut c = crate::wb::apply_wb(&wb, *px).map(|v| v * gain);
-        c = if raw {
+    let finish = |c: [f32; 3]| {
+        let c = if raw {
             raw_tone(c)
         } else {
             [c[0].min(1.0), c[1].min(1.0), c[2].min(1.0)]
         };
-        *px = [
+        [
             linear_to_srgb(c[0]),
             linear_to_srgb(c[1]),
             linear_to_srgb(c[2]),
-        ];
-    });
+        ]
+    };
+    // Neubelichtung: linear, gleich nach Weißabgleich und Belichtung
+    match relight_for(p, opts, w, h) {
+        Some((map, s)) => img.data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+            for (x, px) in row.iter_mut().enumerate() {
+                let g = crate::relight::gain(&s, &map, x, y, w, h);
+                let c = crate::wb::apply_wb(&wb, *px);
+                *px = finish([0, 1, 2].map(|k| c[k] * gain * g[k]));
+            }
+        }),
+        None => img.data.par_iter_mut().for_each(|px| {
+            *px = finish(crate::wb::apply_wb(&wb, *px).map(|v| v * gain));
+        }),
+    }
 
     // --- Dunst --------------------------------------------------------------
     // Dunsthelligkeit aus derselben Quelle wie auf der GPU (dort bekommt
@@ -692,6 +704,23 @@ fn render_sanitized(
         img = geometry::crop(&img, r);
     }
     img
+}
+
+/// Oberflächenkarte und vorbereitete Lampen, wenn die Neubelichtung wirkt
+/// (für CPU und GPU). Fehlt die Karte (gelöscht, noch nicht geladen), bleibt
+/// das Bild ohne.
+pub(crate) fn relight_for(
+    p: &DevelopParams,
+    opts: &RenderOptions,
+    w: usize,
+    h: usize,
+) -> Option<(Arc<crate::relight::GeoMap>, crate::relight::Setup)> {
+    if !p.relight.is_active() {
+        return None;
+    }
+    let map = opts.masks.geometry(p.relight.map.as_deref()?)?;
+    let s = crate::relight::setup(&p.relight, &map, w, h)?;
+    Some((map, s))
 }
 
 /// Gültiger Ausschnitt (innerhalb 0…1, nicht leer) oder `None`.
