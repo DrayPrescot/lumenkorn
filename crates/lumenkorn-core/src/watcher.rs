@@ -186,6 +186,32 @@ mod tests {
         assert!(got[0].iter().any(|p| p.ends_with("neu.jpg")));
     }
 
+    /// Gelöscht und aus dem Ordner hinaus verschoben (so legt auch der Explorer
+    /// in den Papierkorb): beides wird gemeldet, sonst blieben die Fotos im Katalog
+    #[test]
+    fn reports_deleted_and_moved_out_files() {
+        let d = tempfile::tempdir().unwrap();
+        let watched = d.path().join("Fotos");
+        std::fs::create_dir_all(&watched).unwrap();
+        std::fs::write(watched.join("weg.jpg"), b"x").unwrap();
+        std::fs::write(watched.join("raus.jpg"), b"y").unwrap();
+        let hits: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
+        let h = hits.clone();
+        let mut w = FolderWatcher::new(move |c| h.lock().unwrap().extend(c.paths)).unwrap();
+        w.watch(&watched).unwrap();
+
+        std::fs::remove_file(watched.join("weg.jpg")).unwrap();
+        std::fs::rename(watched.join("raus.jpg"), d.path().join("raus.jpg")).unwrap();
+        std::thread::sleep(QUIET * 2);
+        let got = hits.lock().unwrap();
+        for name in ["weg.jpg", "raus.jpg"] {
+            assert!(
+                got.iter().any(|p| p.ends_with(name)),
+                "{name} nicht gemeldet: {got:?}"
+            );
+        }
+    }
+
     #[test]
     fn reports_during_constant_writing() {
         let d = tempfile::tempdir().unwrap();

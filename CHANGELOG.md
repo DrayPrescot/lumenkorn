@@ -6,6 +6,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.17] – 2026-12-07
+
+### Security
+- serde_json 1.0.157 fixes RUSTSEC-2026-0649 (a `RawValue` read from a map skipped JSON
+  validation) and RUSTSEC-2026-0650 (deeply nested JSON could overflow the stack).
+
 ### Changed
 - Photos deleted or moved out of the library in Explorer or Finder now leave the catalog. They
   disappear from all views right away; their ratings, keywords, faces and edits are kept for 30
