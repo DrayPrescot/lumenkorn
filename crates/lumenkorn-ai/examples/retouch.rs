@@ -37,6 +37,7 @@ fn tuning() -> Tuning {
             "dense_count" => t.dense_count = f as usize,
             "dense_radius" => t.dense_radius = f,
             "dense_ratio" => t.dense_ratio = f,
+            "mole_red_max" => t.mole_red_max = f,
             "mole_dark" => t.mole_dark = f,
             "mole_red" => t.mole_red = f,
             "shade_red" => t.shade_red = f,
@@ -176,11 +177,17 @@ fn main() {
         });
         let time = std::time::Instant::now();
         let mut src = Source::load(&path, raw, o, None).unwrap();
-        let proxy = Source::load(&path, raw, o, Some(2048)).unwrap();
+        // Wie die App: objektivkorrigiert, Eingabe der Modelle aus demselben Bild
+        if let Some(l) = src.lens.take() {
+            src.image = l.apply(&src.image);
+        }
         let (w, h) = (src.image.width, src.image.height);
         let input = image::DynamicImage::ImageRgb8(lumenkorn_develop::output::to_rgb8(&render(
-            &proxy,
-            &DevelopParams::default(),
+            &src.downscaled(2048),
+            &DevelopParams {
+                lens_correction: false,
+                ..Default::default()
+            },
         )));
         let mut cache = DetectCache::default();
         let tf = std::time::Instant::now();
@@ -193,7 +200,17 @@ fn main() {
         if faces.is_empty() {
             continue;
         }
-        let planted = plant(&mut src.image, &faces, &name, synth);
+        let mut planted = plant(&mut src.image, &faces, &name, synth);
+        // Von Hand nachgemalte Stellen (RT_TRUTH: Name, Art, x, y, r je Zeile)
+        if let Ok(file) = std::env::var("RT_TRUTH") {
+            for l in std::fs::read_to_string(file).unwrap().lines() {
+                let c: Vec<&str> = l.split('\t').collect();
+                if c.len() == 5 && c[0] == name && c[1] == "hand" {
+                    let v = |i: usize| c[i].parse::<f32>().unwrap();
+                    planted.push((v(2), v(3), v(4)));
+                }
+            }
+        }
         let before = lumenkorn_develop::output::to_rgb8(&render(&src, &DevelopParams::default()));
         let mut all = Vec::new();
         let mut marks = Vec::new();
@@ -262,14 +279,27 @@ fn main() {
                 planted.len()
             );
             // Warum die übrigen fehlen: der deutlichste verworfene Kandidat dort
+            let moles: Vec<_> = marks
+                .iter()
+                .flatten()
+                .filter(|s| s.kind == SpotKind::Mole)
+                .collect();
             for p in planted.iter().filter(|p| !hit(p)) {
-                let why = rejected
-                    .iter()
-                    .filter(|r| (r.x - p.0).hypot(r.y - p.1) < p.2.max(4.0))
-                    .max_by(|a, b| a.score.total_cmp(&b.score))
-                    .map_or("keiner".to_string(), |r| {
-                        format!("{} ({:.2})", r.reason, r.score)
-                    });
+                let near = |x: f32, y: f32| (x - p.0).hypot(y - p.1) < p.2.max(4.0);
+                let why = if let Some(m) = moles.iter().find(|m| near(m.x, m.y)) {
+                    format!(
+                        "Muttermal ({:.2}, d{:.3} r{:.3} k{:.2})",
+                        m.score, m.dark, m.red, m.sharpness
+                    )
+                } else {
+                    rejected
+                        .iter()
+                        .filter(|r| near(r.x, r.y))
+                        .max_by(|a, b| a.score.total_cmp(&b.score))
+                        .map_or("keiner".to_string(), |r| {
+                            format!("{} ({:.2})", r.reason, r.score)
+                        })
+                };
                 writeln!(synth_log, "#	{name}	{:.0}	{:.0}	{:.1}	{why}", p.0, p.1, p.2).unwrap();
             }
             writeln!(synth_log, "{name}	{found}	{}	{extra}", planted.len()).unwrap();

@@ -93,8 +93,10 @@ pub struct Tuning {
     pub dense_radius: f32,
     pub dense_ratio: f32,
     /// Muttermal: mindestens so viel dunkler, höchstens so viel Rot je Dunkel
+    /// und höchstens `mole_red_max` Rot (rotbraun: abheilender Pickel, Schorf)
     pub mole_dark: f32,
     pub mole_red: f32,
+    pub mole_red_max: f32,
     /// Dunkle Stellen mit weniger Rot je Dunkel sind keine Unreinheit
     pub shade_red: f32,
     /// Muttermal: Mindestschärfe des Randes (Halbwerts- durch Randradius) und
@@ -122,6 +124,7 @@ impl Default for Tuning {
             dense_ratio: 0.5,
             mole_dark: 0.08,
             mole_red: 0.25,
+            mole_red_max: 0.02,
             shade_red: 0.15,
             mole_sharp: 0.55,
             mole_size: 0.014,
@@ -382,19 +385,6 @@ pub fn detect_traced(
     let mut spots = Vec::new();
     let dr = t.dense_radius * fs;
     for c in &kept {
-        // Viele ähnlich deutliche Punkte ringsum: Struktur (Sommersprossen,
-        // Stoppeln, grobe Poren), kein einzelner Fleck
-        let near = cands
-            .iter()
-            .filter(|o| {
-                let d2 = (o.x as f32 - c.x as f32).powi(2) + (o.y as f32 - c.y as f32).powi(2);
-                d2 < dr * dr && d2 > (0.8 * radius(c)).powi(2) && o.score >= t.dense_ratio * c.score
-            })
-            .count();
-        if near >= t.dense_count {
-            reject(c, "dicht");
-            continue;
-        }
         let (td, tr) = tau[c.level];
         let Some(ms) = measure(
             &lab,
@@ -409,10 +399,24 @@ pub fn detect_traced(
             continue;
         };
         let (d, r) = (ms.dark, ms.red);
+        // Viele ähnlich deutliche Punkte ringsum: Struktur (Sommersprossen,
+        // Stoppeln, grobe Poren), kein einzelner Fleck
+        let near = cands
+            .iter()
+            .filter(|o| {
+                let d2 = (o.x as f32 - c.x as f32).powi(2) + (o.y as f32 - c.y as f32).powi(2);
+                d2 < dr * dr && d2 > (0.8 * radius(c)).powi(2) && o.score >= t.dense_ratio * c.score
+            })
+            .count();
+        if near >= t.dense_count {
+            reject(c, "dicht");
+            continue;
+        }
         // Auszubessern: bis dort, wo kaum noch Kontrast ist, mit Zugabe
         let r_fix = (t.heal_scale * ms.edge + 1.0).max(radius(c));
-        let mole = d >= t.mole_dark && r <= t.mole_red * d;
-        let kind = if r >= t.shade_red * d.max(0.0) && !mole {
+        let reddish = r >= t.mole_red_max;
+        let mole = d >= t.mole_dark && r <= t.mole_red * d && !reddish;
+        let kind = if (reddish || r >= t.shade_red * d.max(0.0)) && !mole {
             SpotKind::Blemish
         } else if mole && ms.sharpness >= t.mole_sharp && r_fix <= t.mole_size * fs {
             SpotKind::Mole
@@ -1177,6 +1181,11 @@ mod tests {
 
     /// Haut mit feiner Struktur (Pseudozufall), einem roten Fleck und einem
     /// dunklen Muttermal
+    /// Abdunkeln des Schorfs je Kanal: rotbraun wie gemessene Pickelreste
+    /// (dunkler 0,18, röter 0,028): nach Rot je Dunkel ein Muttermal, aber über
+    /// `mole_red_max`
+    const SCAB: [f32; 3] = [0.5, 0.72, 0.7];
+
     fn skin_image(w: usize, h: usize) -> ImageF32 {
         ImageF32::from_fn(w, h, |x, y| {
             let n = ((x * 7919 + y * 104_729) % 1013) as f32 / 1013.0 - 0.5;
@@ -1189,10 +1198,13 @@ mod tests {
             // Muttermal: scharf begrenzt (Radius 5, Rand 1 px)
             let md = ((x as f32 - 260.0).powi(2) + (y as f32 - 200.0).powi(2)).sqrt();
             let mole = 1.0 - smoothstep(4.5, 5.5, md);
+            // Schorf: ebenso scharf und dunkel, aber rotbraun
+            let sd = ((x as f32 - 330.0).powi(2) + (y as f32 - 90.0).powi(2)).sqrt();
+            let scab = 1.0 - smoothstep(4.5, 5.5, sd);
             [
-                base[0] * (1.0 - 0.05 * p) * (1.0 - 0.6 * mole),
-                base[1] * (1.0 - 0.35 * p) * (1.0 - 0.65 * mole),
-                base[2] * (1.0 - 0.3 * p) * (1.0 - 0.7 * mole),
+                base[0] * (1.0 - 0.05 * p) * (1.0 - 0.6 * mole) * (1.0 - SCAB[0] * scab),
+                base[1] * (1.0 - 0.35 * p) * (1.0 - 0.65 * mole) * (1.0 - SCAB[1] * scab),
+                base[2] * (1.0 - 0.3 * p) * (1.0 - 0.7 * mole) * (1.0 - SCAB[2] * scab),
             ]
         })
     }
@@ -1223,7 +1235,10 @@ mod tests {
         assert!(p.radius > 4.0 && p.radius < 20.0, "{p:?}");
         let m = at(260.0, 200.0).expect("Muttermal gefunden");
         assert_eq!(m.kind, SpotKind::Mole);
-        assert_eq!(spots.len(), 2, "{spots:?}");
+        // Rotbraun (abheilender Pickel) ist kein Muttermal
+        let s = at(330.0, 90.0).expect("Schorf gefunden");
+        assert_eq!(s.kind, SpotKind::Blemish, "{s:?}");
+        assert_eq!(spots.len(), 3, "{spots:?}");
     }
 
     #[test]
