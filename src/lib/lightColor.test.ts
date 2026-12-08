@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { DISTANCE_MAX, DISTANCE_MIN, DISTANCE_SCALE, KELVIN_MAX, KELVIN_MIN, lightCss, MIRED_SCALE } from "./lightColor";
+import {
+  channelTrack,
+  DISTANCE_MAX,
+  DISTANCE_MIN,
+  DISTANCE_SCALE,
+  KELVIN_MAX,
+  KELVIN_MIN,
+  lampCss,
+  lightCss,
+  MIRED_SCALE,
+  parseHex,
+  toHex,
+} from "./lightColor";
 
 const rgb = (s: string) => s.match(/\d+/g)!.map(Number);
 
@@ -14,6 +26,31 @@ describe("Lampenfarbe", () => {
 
   it("bleibt außerhalb der Grenzen gültig", () => {
     for (const k of [0, 500, 50000]) for (const v of rgb(lightCss(k))) expect(v).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("RGB-Farbe der Lampe", () => {
+  it("zeigt Kelvin oder RGB, je nach Wahl", () => {
+    expect(lampCss({ kelvin: 3000, useRgb: false, rgb: [0, 0, 255] })).toBe(lightCss(3000));
+    expect(lampCss({ kelvin: 3000, useRgb: true, rgb: [0, 0, 255] })).toBe("rgb(0 0 255)");
+  });
+
+  it("streckt dunkle Farben für die Anzeige auf den hellsten Kanal", () => {
+    expect(lampCss({ kelvin: 5500, useRgb: true, rgb: [64, 32, 0] })).toBe("rgb(255 128 0)");
+    expect(lampCss({ kelvin: 5500, useRgb: true, rgb: [0, 0, 0] })).toBe("rgb(0 0 0)");
+  });
+
+  it("liest und schreibt Hex", () => {
+    expect(toHex([255, 128, 0])).toBe("#ff8000");
+    expect(toHex([300, -4, 15.6])).toBe("#ff0010");
+    expect(parseHex("#FF8000")).toEqual([255, 128, 0]);
+    expect(parseHex(" ff8000 ")).toEqual([255, 128, 0]);
+    expect(parseHex("#f80")).toEqual([255, 136, 0]);
+    for (const bad of ["", "#ff80", "#gg0000", "ff80000", "rot"]) expect(parseHex(bad)).toBeNull();
+  });
+
+  it("färbt die Schiene eines Kanals von 0 bis 255", () => {
+    expect(channelTrack([10, 20, 30], 1)).toBe("linear-gradient(to right, rgb(10 0 30), rgb(10 255 30))");
   });
 });
 

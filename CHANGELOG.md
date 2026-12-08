@@ -38,6 +38,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
   and so the edge of the shadow. Shadows are traced once per light on the CPU against the
   surface map at half resolution, brought to full size with a guided filter and cached, so
   moving a light only recomputes its own shadow.
+- Relighting: a light's color can be any RGB color instead of a color temperature. A switch
+  under “Color” chooses Temperature or RGB; RGB has sliders for red, green and blue, a hex
+  field and nine color swatches. The color works like a gel in front of a white light: white
+  equals 5500 K, strong colors give less light. Each light keeps both values, so switching back
+  restores the temperature.
 
 ## [1.2.17] – 2026-12-07
 

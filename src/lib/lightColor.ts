@@ -28,6 +28,56 @@ export function lightCss(kelvin: number): string {
   return `rgb(${r} ${g} ${b})`;
 }
 
+export type Rgb = [number, number, number];
+
+/** Farbe einer Lampe zum Anzeigen (Punkt in der Liste, Lampe auf dem Bild).
+ *  RGB auf den hellsten Kanal gestreckt: Die Helligkeit regelt „Stärke“, und
+ *  ein dunkles Rot soll auf dunklem Grund noch als Rot zu sehen sein. */
+export function lampCss(l: { kelvin: number; useRgb: boolean; rgb: Rgb }): string {
+  if (!l.useRgb) return lightCss(l.kelvin);
+  const top = Math.max(...l.rgb);
+  if (top <= 0) return "rgb(0 0 0)";
+  const [r, g, b] = l.rgb.map((v) => Math.round((Math.min(255, Math.max(0, v)) / top) * 255));
+  return `rgb(${r} ${g} ${b})`;
+}
+
+/** `#rrggbb` (Kleinbuchstaben) */
+export function toHex(rgb: Rgb): string {
+  return "#" + rgb.map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, "0")).join("");
+}
+
+/** `#rrggbb` oder `#rgb`, Raute und Groß-/Kleinschreibung egal; sonst `null` */
+export function parseHex(text: string): Rgb | null {
+  let s = text.trim().replace(/^#/, "");
+  if (/^[0-9a-f]{3}$/i.test(s)) s = [...s].map((c) => c + c).join("");
+  if (!/^[0-9a-f]{6}$/i.test(s)) return null;
+  return [0, 2, 4].map((i) => parseInt(s.slice(i, i + 2), 16)) as Rgb;
+}
+
+/** Schiene eines Kanalreglers: dieser Kanal von 0 bis 255, die anderen wie eingestellt */
+export function channelTrack(rgb: Rgb, k: 0 | 1 | 2): string {
+  const at = (v: number) => {
+    const c = [...rgb];
+    c[k] = v;
+    return `rgb(${c.map((x) => Math.round(x)).join(" ")})`;
+  };
+  return `linear-gradient(to right, ${at(0)}, ${at(255)})`;
+}
+
+/** Farbfolien zum schnellen Wählen: Weiß, Rot, Orange, Gelb, Grün, Cyan,
+ *  Blau, Lila, Magenta (Namen in `LightPanel`) */
+export const GEL_COLORS: Rgb[] = [
+  [255, 255, 255],
+  [255, 40, 30],
+  [255, 130, 20],
+  [255, 220, 40],
+  [60, 230, 70],
+  [30, 210, 255],
+  [40, 90, 255],
+  [150, 70, 255],
+  [255, 50, 200],
+];
+
 /** Kelvin-Regler gleichmäßig in Mired (gleiche Wege, gleich starke Farbänderung) */
 export const MIRED_SCALE = {
   to: (k: number) => (1e6 / KELVIN_MIN - 1e6 / k) / (1e6 / KELVIN_MIN - 1e6 / KELVIN_MAX),

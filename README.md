@@ -223,7 +223,9 @@ the catalog before you let Lumenkorn loose on your whole collection.
   repair selection.
 - **Relighting** (Light tab): place up to eight new lights in the photo, such as a warm light
   from the side on a face, and darken the existing light. You drag the light and the point it
-  aims at on the image; distance, strength, color temperature and softness are sliders. A
+  aims at on the image; distance, strength, color and softness are sliders. The color is a
+  temperature in Kelvin or any RGB color (sliders, hex field or swatches), which works like a gel
+  in front of a white light. A
   negative distance puts the light behind the subject for rim light. Each light casts shadows,
   for example from the nose onto the cheek or from a head onto the wall behind it; they can be
   switched off per light, and softness also sets the size of the light and so the edge of its

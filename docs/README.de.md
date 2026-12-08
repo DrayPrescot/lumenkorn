@@ -593,8 +593,14 @@ Gesicht, und dunkelt auf Wunsch das vorhandene Licht ab.
 - Auf dem Bild zieht man den Kreis (die Lampe) und das Kreuz (den beleuchteten Punkt). Die Lampe darf
   außerhalb des Bildes stehen. **Abstand** ist die Entfernung vor dem beleuchteten Punkt in Metern;
   ein negativer Abstand stellt die Lampe dahinter, für Gegen- und Kantenlicht.
-- **Stärke** in Blendenstufen, **Farbe** in Kelvin (5500 K ist neutral), **Weichheit** lässt das
-  Licht weiter um Rundungen greifen und macht die Lampe größer, ihre Schatten also weicher.
+- **Stärke** in Blendenstufen, **Farbe** in Kelvin (5500 K ist neutral) oder als RGB-Farbe,
+  **Weichheit** lässt das Licht weiter um Rundungen greifen und macht die Lampe größer, ihre
+  Schatten also weicher.
+- **Farbe:** Der Schalter wählt zwischen **Temperatur** und **RGB**. Unter RGB stellt man Rot, Grün
+  und Blau mit Reglern ein, tippt einen Hex-Wert wie `#ff8000` oder nimmt eines der Farbfelder. Die
+  Farbe wirkt wie eine Farbfolie vor einer weißen Lampe: Weiß entspricht 5500 K, ein reines Rot
+  leuchtet im Rotkanal so hell wie Weiß und sonst gar nicht. Kräftige Farben geben also weniger
+  Licht; mit **Stärke** gleicht man das aus. Jede Lampe merkt sich beide Werte.
   **Vorhandenes Licht** dunkelt das Foto ab, damit die neuen Lampen mehr Gewicht bekommen.
 - **Schatten werfen** (je Lampe, an): Was zwischen Lampe und Fläche steht, wirft einen Schatten, etwa
   die Nase auf die Wange oder der Kopf auf die Wand dahinter. Von jedem Punkt aus wird der Weg zur

@@ -5,7 +5,7 @@
   import type { Light } from "../lib/api";
   import { dev } from "../lib/develop.svelte";
   import { t } from "../lib/i18n";
-  import { lightCss } from "../lib/lightColor";
+  import { lampCss } from "../lib/lightColor";
   import { containRect, cropToFrame, frameToCrop, frameToSource, sourceToFrame } from "../lib/frame";
 
   let {
@@ -118,7 +118,7 @@
         cx={lamp.p[0]}
         cy={lamp.p[1]}
         r={sel ? 10 : 8}
-        style:--c={lightCss(l.kelvin)}
+        style:--c={lampCss(l)}
         role="presentation"
         onpointerdown={(e) => start(e, i, "lamp", lamp.p)}
         onpointermove={onmove}

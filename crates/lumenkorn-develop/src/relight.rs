@@ -218,6 +218,13 @@ pub fn light_color(kelvin: f32) -> [f32; 3] {
     c.map(|v| v / y)
 }
 
+/// Farbe einer Lampe mit Farbfolie `rgb` (sRGB 0…255) in linearem sRGB:
+/// Weiß gibt 1 wie [`light_color`] bei 5500 K, kräftige Farben entsprechend
+/// weniger Licht.
+pub fn rgb_light_color(rgb: [f32; 3]) -> [f32; 3] {
+    rgb.map(|v| crate::color::srgb_to_linear((v / 255.0).clamp(0.0, 1.0)))
+}
+
 /// Seitenverhältnis (lange Kante = 1) eines w×h-Bildes
 fn aspect_of(w: usize, h: usize) -> [f32; 2] {
     let long = w.max(h) as f32;
@@ -260,7 +267,12 @@ pub fn setup(r: &Relight, map: &Arc<GeoMap>, w: usize, h: usize) -> Option<Setup
             -1.0
         };
         let power = 2f32.powf(l.power);
-        let c = light_color(l.kelvin).map(|v| v * power);
+        let base = if l.use_rgb {
+            rgb_light_color(l.rgb)
+        } else {
+            light_color(l.kelvin)
+        };
+        let c = base.map(|v| v * power);
         lights.extend_from_slice(&[
             pl[0],
             pl[1],
@@ -439,5 +451,30 @@ mod tests {
         assert!((crate::color::luma(c) - 1.0).abs() < 1e-4);
         let n = light_color(5500.0);
         assert!(n.iter().all(|v| (v - 1.0).abs() < 1e-3), "{n:?}");
+    }
+
+    #[test]
+    fn rgb_lamp_filters_like_a_gel() {
+        // Weiß wie die neutrale Lampe, reines Rot nur im Rotkanal
+        assert_eq!(rgb_light_color([255.0; 3]), [1.0; 3]);
+        assert_eq!(rgb_light_color([255.0, 0.0, 0.0]), [1.0, 0.0, 0.0]);
+        let mid = rgb_light_color([128.0, 128.0, 128.0]);
+        assert!((mid[0] - 0.2158).abs() < 1e-3, "{mid:?}");
+    }
+
+    #[test]
+    fn rgb_mode_replaces_kelvin() {
+        let map = Arc::new(dome(200, 200));
+        let mut r = lamp_left();
+        let l = &mut r.lights[0];
+        (l.kelvin, l.use_rgb, l.rgb, l.shadows) = (2000.0, true, [0.0, 0.0, 255.0], false);
+        let s = setup(&r, &map, 400, 400).unwrap();
+        let g = gain(&s, &map, 120, 200, 400, 400);
+        // Nur Blau bekommt Licht dazu, die Kelvin-Angabe zählt nicht
+        assert!(g[2] > g[0] + 0.3, "{g:?}");
+        assert!(
+            (g[0] - 0.5).abs() < 1e-6 && (g[1] - 0.5).abs() < 1e-6,
+            "{g:?}"
+        );
     }
 }

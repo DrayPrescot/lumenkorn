@@ -5,8 +5,23 @@
   import { api, MAX_LIGHTS } from "../lib/api";
   import { dev } from "../lib/develop.svelte";
   import { lib } from "../lib/store.svelte";
-  import { locale, t } from "../lib/i18n";
-  import { DISTANCE_MAX, DISTANCE_MIN, DISTANCE_SCALE, KELVIN_MAX, KELVIN_MIN, KELVIN_NEUTRAL, lightCss, MIRED_SCALE } from "../lib/lightColor";
+  import { locale, t, tc } from "../lib/i18n";
+  import {
+    channelTrack,
+    DISTANCE_MAX,
+    DISTANCE_MIN,
+    DISTANCE_SCALE,
+    GEL_COLORS,
+    KELVIN_MAX,
+    KELVIN_MIN,
+    KELVIN_NEUTRAL,
+    lampCss,
+    lightCss,
+    MIRED_SCALE,
+    parseHex,
+    toHex,
+    type Rgb,
+  } from "../lib/lightColor";
   import Icon from "./Icon.svelte";
   import Slider from "./Slider.svelte";
 
@@ -23,6 +38,12 @@
   const ev = (v: number) =>
     `${v > 0 ? "+" : ""}${v.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false })} EV`;
   const KELVIN_TRACK = `linear-gradient(to right, ${lightCss(KELVIN_MIN)}, ${lightCss(KELVIN_NEUTRAL)}, ${lightCss(KELVIN_MAX)})`;
+  // Reihenfolge wie GEL_COLORS
+  const gelNames = $derived([tc("Farbe", "Weiß"), t("Rot"), t("Orange"), t("Gelb"), t("Grün"), t("Cyan"), t("Blau"), t("Lila"), t("Magenta")]);
+  const channelNames = $derived([t("Rot"), t("Grün"), t("Blau")]);
+  const WHITE: Rgb = [255, 255, 255];
+  const rgbOf = (l: { rgb?: Rgb }): Rgb => l.rgb ?? WHITE;
+  const sameRgb = (a: Rgb, b: Rgb) => a.every((v, k) => Math.round(v) === b[k]);
 
   async function download() {
     try {
@@ -36,6 +57,33 @@
   function setAmbient(v: number) {
     rl.ambient = v;
     dev.schedule();
+  }
+
+  function setRgbMode(i: number, on: boolean) {
+    const l = rl.lights[i];
+    if (!l || !!l.useRgb === on) return;
+    // Die andere Farbe bleibt gespeichert: Zurückschalten stellt sie wieder her
+    if (!l.rgb) l.rgb = [...WHITE];
+    dev.setLight(i, "useRgb", on);
+    dev.commit();
+  }
+
+  function setChannel(i: number, k: 0 | 1 | 2, v: number) {
+    const rgb = [...rgbOf(rl.lights[i])] as Rgb;
+    rgb[k] = Math.round(v);
+    dev.setLight(i, "rgb", rgb);
+  }
+
+  function setRgb(i: number, rgb: Rgb) {
+    dev.setLight(i, "rgb", [...rgb]);
+    dev.commit();
+  }
+
+  /** Hex-Feld: gültige Eingabe übernehmen, sonst den alten Wert zeigen */
+  function applyHex(i: number, input: HTMLInputElement) {
+    const rgb = parseHex(input.value);
+    if (rgb && !sameRgb(rgbOf(rl.lights[i]), rgb)) setRgb(i, rgb);
+    input.value = toHex(rgbOf(rl.lights[i]));
   }
 
   function toggle(i: number) {
@@ -102,7 +150,7 @@
               title={l.enabled ? t("Ausschalten") : t("Einschalten")}
               onclick={() => toggle(i)}
             >
-              <span class="dot" style:--c={lightCss(l.kelvin)}></span>
+              <span class="dot" style:--c={lampCss(l)}></span>
             </button>
             {#if renaming === i}
               <!-- svelte-ignore a11y_autofocus -->
@@ -146,19 +194,87 @@
           oninput={(v) => dev.setLight(i, "distance", Math.round(v * 100) / 100)}
           oncommit={() => dev.commit()}
         />
-        <Slider
-          label={t("Farbe")}
-          value={active.kelvin}
-          min={KELVIN_MIN}
-          max={KELVIN_MAX}
-          step={50}
-          neutral={KELVIN_NEUTRAL}
-          unit=" K"
-          scale={MIRED_SCALE}
-          track={KELVIN_TRACK}
-          oninput={(v) => dev.setLight(i, "kelvin", Math.round(v / 50) * 50)}
-          oncommit={() => dev.commit()}
-        />
+        <div class="color-head">
+          <span>{t("Farbe")}</span>
+          <span class="mode" role="radiogroup" aria-label={t("Farbe der Lampe")}>
+            <button
+              role="radio"
+              tabindex="-1"
+              aria-checked={!active.useRgb}
+              class:on={!active.useRgb}
+              title={t("Farbtemperatur in Kelvin: warm wie Glühlampen oder kühl wie Schatten im Freien")}
+              onclick={() => setRgbMode(i, false)}>{t("Temperatur")}</button
+            >
+            <button
+              role="radio"
+              tabindex="-1"
+              aria-checked={!!active.useRgb}
+              class:on={!!active.useRgb}
+              title={t("Beliebige Farbe aus Rot, Grün und Blau. Sie wirkt wie eine Farbfolie: Kräftige Farben geben weniger Licht als Weiß.")}
+              onclick={() => setRgbMode(i, true)}>{t("RGB")}</button
+            >
+          </span>
+        </div>
+        {#if active.useRgb}
+          {@const rgb = rgbOf(active)}
+          <div class="gels">
+            {#each GEL_COLORS as g, k (k)}
+              <button
+                class="gel"
+                class:on={sameRgb(rgb, g)}
+                style:--c="rgb({g.join(' ')})"
+                aria-label={gelNames[k]}
+                title={gelNames[k]}
+                onclick={() => setRgb(i, g)}
+              ></button>
+            {/each}
+          </div>
+          {#each channelNames as name, k (k)}
+            <Slider
+              label={name}
+              value={rgb[k]}
+              min={0}
+              max={255}
+              neutral={255}
+              track={channelTrack(rgb, k as 0 | 1 | 2)}
+              oninput={(v) => setChannel(i, k as 0 | 1 | 2, v)}
+              oncommit={() => dev.commit()}
+            />
+          {/each}
+          <label class="hex">
+            <span class="swatch" style:--c="rgb({rgb.join(' ')})"></span>
+            {t("Hex")}
+            <input
+              type="text"
+              spellcheck="false"
+              maxlength="7"
+              value={toHex(rgb)}
+              onkeydown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Escape") {
+                  e.currentTarget.value = toHex(rgb);
+                  e.currentTarget.blur();
+                }
+              }}
+              onchange={(e) => applyHex(i, e.currentTarget)}
+            />
+          </label>
+        {:else}
+          <Slider
+            label={t("Temperatur")}
+            value={active.kelvin}
+            min={KELVIN_MIN}
+            max={KELVIN_MAX}
+            step={50}
+            neutral={KELVIN_NEUTRAL}
+            unit=" K"
+            scale={MIRED_SCALE}
+            track={KELVIN_TRACK}
+            oninput={(v) => dev.setLight(i, "kelvin", Math.round(v / 50) * 50)}
+            oncommit={() => dev.commit()}
+          />
+        {/if}
         <Slider label={t("Weichheit")} value={active.softness} min={0} max={100} neutral={30} oninput={(v) => dev.setLight(i, "softness", v)} oncommit={() => dev.commit()} />
         <label class="check" title={t("Was zwischen Lampe und Fläche steht, wirft einen Schatten. Mehr Weichheit macht seinen Rand weicher.")}>
           <input
@@ -289,6 +405,71 @@
     margin-top: 10px;
     display: grid;
     gap: 8px;
+  }
+  .color-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--step--1);
+    color: var(--muted);
+  }
+  .mode {
+    display: flex;
+    gap: 2px;
+  }
+  .mode button {
+    padding: 1px 6px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-s);
+    font-size: 11px;
+    color: var(--faint);
+  }
+  .mode button:hover {
+    color: var(--muted);
+  }
+  .mode button.on {
+    color: var(--text);
+    border-color: var(--line);
+    background: var(--raised);
+  }
+  .gels {
+    display: flex;
+    justify-content: space-between;
+  }
+  .gel {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--c);
+    border: 2px solid transparent;
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.25);
+  }
+  .gel:hover {
+    border-color: var(--muted);
+  }
+  .gel.on {
+    border-color: var(--text);
+  }
+  .hex {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--step--1);
+    color: var(--muted);
+  }
+  .hex input {
+    width: 84px;
+    margin-left: auto;
+    padding: 2px 6px;
+    font-family: var(--mono, ui-monospace, monospace);
+    font-size: var(--step--1);
+  }
+  .swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: var(--radius-s);
+    background: var(--c);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.15);
   }
   .check {
     display: flex;

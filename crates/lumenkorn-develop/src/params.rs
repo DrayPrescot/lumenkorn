@@ -143,6 +143,12 @@ pub struct Light {
     pub power: f32,
     /// Lichtfarbe in Kelvin, 2000…12000; 5500 wirkt neutral
     pub kelvin: f32,
+    /// Farbe aus `rgb` statt aus `kelvin`
+    pub use_rgb: bool,
+    /// Frei gewählte Farbe, sRGB 0…255. Wirkt wie eine Farbfolie vor einer
+    /// weißen Lampe: Weiß gleicht 5500 K, ein reines Rot leuchtet im Rotkanal
+    /// so stark wie Weiß und sonst gar nicht.
+    pub rgb: [f32; 3],
     /// Weichheit 0…100: Wie weit das Licht um Rundungen herumreicht und wie
     /// groß die Lampe ist (weicher Schattenrand)
     pub softness: f32,
@@ -163,6 +169,8 @@ impl Default for Light {
             distance: 1.0,
             power: 0.0,
             kelvin: 5500.0,
+            use_rgb: false,
+            rgb: [255.0; 3],
             softness: 30.0,
             shadows: true,
         }
@@ -199,6 +207,8 @@ impl Relight {
                     distance: c(l.distance, -5.0, 10.0, 1.0),
                     power: c(l.power, -4.0, 4.0, 0.0),
                     kelvin: c(l.kelvin, 2000.0, 12000.0, 5500.0),
+                    use_rgb: l.use_rgb,
+                    rgb: l.rgb.map(|v| c(v, 0.0, 255.0, 255.0)),
                     softness: c(l.softness, 0.0, 100.0, 30.0),
                     shadows: l.shadows,
                 })

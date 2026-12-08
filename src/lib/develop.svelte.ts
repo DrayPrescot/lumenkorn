@@ -1052,6 +1052,8 @@ class Develop {
       distance: 1,
       power: 0,
       kelvin: 5500,
+      useRgb: false,
+      rgb: [255, 255, 255],
       softness: 30,
       shadows: true,
     };

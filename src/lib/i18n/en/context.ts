@@ -3,5 +3,6 @@ export default {
   "flag|Auswahl": "Pick",
   "exif|Belichtung": "Shutter",
   "one|Ordner": "Folder",
+  "Farbe|Weiß": "White",
   "{n} Stern": "{n} star",
 } satisfies Record<string, string>;

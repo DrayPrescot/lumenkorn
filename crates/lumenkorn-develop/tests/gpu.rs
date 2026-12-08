@@ -93,7 +93,8 @@ fn gpu_or_skip() -> Option<&'static gpu::Gpu> {
     }
 }
 
-/// Zwei Lampen auf der Kugel aus [`geo_map`], beide mit Schatten.
+/// Zwei Lampen auf der Kugel aus [`geo_map`], beide mit Schatten, eine mit
+/// Farbe in Kelvin, eine mit RGB-Farbe.
 fn relight_case() -> Relight {
     Relight {
         map: Some("flaeche".into()),
@@ -121,6 +122,8 @@ fn relight_case() -> Relight {
                 distance: -0.6,
                 power: 2.0,
                 kelvin: 8000.0,
+                use_rgb: true,
+                rgb: [90.0, 160.0, 255.0],
                 softness: 0.0,
                 ..Default::default()
             },

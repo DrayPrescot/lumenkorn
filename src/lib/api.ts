@@ -546,6 +546,10 @@ export interface Light {
   power: number;
   /** Lichtfarbe in Kelvin, 2000…12000 (5500 neutral) */
   kelvin: number;
+  /** Farbe aus `rgb` statt aus `kelvin` */
+  useRgb: boolean;
+  /** Frei gewählte Farbe, sRGB 0…255; wirkt wie eine Farbfolie (Weiß = 5500 K) */
+  rgb: [number, number, number];
   /** Weichheit 0…100 (auch Größe der Lampe: Schattenrand) */
   softness: number;
   /** Wirft Schlagschatten */
