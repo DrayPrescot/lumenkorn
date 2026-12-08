@@ -62,8 +62,10 @@ ausgelöste Fotos. Du prüfst die Vorschläge, abgelehnt wird nur, was du anhaks
 
 **Das Original bleibt unberührt.** Gespeichert werden nur deine Einstellungen, die Originaldatei
 bleibt unverändert. Für RAW-Dateien folgt Lumenkorn dem szenenbezogenen Ablauf von darktable. Masken
-für Himmel, Hauptmotiv, Personen und Tiere brauchen nur einen Klick. [Mehr](#entwickeln-non-destruktiv) ·
-[Masken](#masken-lokale-anpassungen)
+für Himmel, Hauptmotiv, Personen und Tiere brauchen nur einen Klick. Neue Lampen setzt du mit
+Schatten und beliebiger Farbe ins Foto, und Hautunreinheiten in Porträts entfernt Lumenkorn
+automatisch. [Mehr](#entwickeln-non-destruktiv) · [Masken](#masken-lokale-anpassungen) ·
+[Neubelichtung](#neubelichtung)
 
 <img src="../site/img/before.webp" alt="Eisvogel auf einem Ast vor der Bearbeitung: flau und matt" width="49%"> <img src="../site/img/after.webp" alt="Dasselbe Foto nach der Bearbeitung: warme, klare Farben" width="49%">
 

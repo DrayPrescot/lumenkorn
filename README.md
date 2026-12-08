@@ -66,7 +66,9 @@ You check the suggestions, and only what you tick is rejected. [More](#library)
 
 **The original stays untouched.** Only your settings are saved and the original file stays as it
 is. For RAW files Lumenkorn follows darktable's scene-referred workflow. Masks for the sky, the
-main subject, people and animals take one click. [More](#develop-non-destructive)
+main subject, people and animals take one click. You can place new lights in a photo, with
+shadows and any color, and remove skin blemishes in portraits automatically.
+[More](#develop-non-destructive)
 
 <img src="site/img/before.webp" alt="Kingfisher on a branch before editing: flat and dull" width="49%"> <img src="site/img/after.webp" alt="The same photo after editing: warm, clear colors" width="49%">
 

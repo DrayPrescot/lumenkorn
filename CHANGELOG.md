@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.18] – 2026-12-08
+
 ### Added
 - Develop: the histogram can switch to an **RGB parade** as in DaVinci Resolve, with red, green
   and blue side by side (left to right as in the image, brightness bottom to top). The switch
