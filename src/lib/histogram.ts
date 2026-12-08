@@ -1,11 +1,10 @@
 // Histogramm eines gerenderten Bildes, im Browser auf einer verkleinerten
 // Kopie berechnet – für die Form reicht das völlig.
 
-/** RGB-Parade: Spalten je Kanal (über die Bildbreite verteilt) und Stufen */
-export const PARADE_COLS = 128;
-export const PARADE_LEVELS = 128;
-/** Abstand zwischen den Spuren der Parade (Pixel der Zeichenfläche) */
-export const PARADE_GAP = 4;
+/** RGB-Parade: gezählt wird in voller Auflösung (Spalten je Kanal über die
+ *  Bildbreite, Helligkeitsstufen), gezeichnet in der Größe der Anzeige */
+export const PARADE_COLS = 256;
+export const PARADE_LEVELS = 256;
 
 export interface Bins {
   /** Rot, Grün, Blau, Helligkeit (Rec. 709) je 256 Stufen */
@@ -143,27 +142,62 @@ const PARADE_COLORS = [
 /** Hilfslinien bei 0, 25, 50, 75 und 100 % (Deckkraft) */
 const GRID_ALPHA = 26;
 
+/** Aufteilung der Zeichenfläche (Pixel) für die Parade */
+export interface ParadeLayout {
+  /** Spalten je Spur */
+  cols: number;
+  /** Zeilen (Helligkeitsstufen) */
+  levels: number;
+  /** Abstand zwischen den Spuren */
+  gap: number;
+}
+
+/** Parade für eine Anzeige von `w`×`h` Pixeln: so fein wie die Anzeige,
+ *  höchstens so fein wie gezählt. */
+export function paradeLayout(w: number, h: number): ParadeLayout {
+  const gap = Math.max(2, Math.round(w / 100));
+  const cols = Math.max(8, Math.min(PARADE_COLS, Math.floor((w - 2 * gap) / 3)));
+  const levels = Math.max(16, Math.min(PARADE_LEVELS, Math.round(h)));
+  return { cols, levels, gap };
+}
+
 /** RGB-Parade als RGBA-Bild: drei Spuren nebeneinander (Rot, Grün, Blau),
  *  je Spalte ein Ausschnitt des Bildes von links nach rechts, unten dunkel,
  *  oben hell. Je dichter eine Stufe belegt ist, desto heller die Spur. */
-export function paradeRgba(p: Parade): { width: number; height: number; data: Uint8ClampedArray<ArrayBuffer> } {
-  const width = 3 * PARADE_COLS + 2 * PARADE_GAP;
-  const height = PARADE_LEVELS;
+export function paradeRgba(
+  p: Parade,
+  { cols, levels, gap }: ParadeLayout,
+): { width: number; height: number; data: Uint8ClampedArray<ArrayBuffer> } {
+  const width = 3 * cols + 2 * gap;
+  const height = levels;
   const data = new Uint8ClampedArray(width * height * 4);
   const lane = PARADE_LEVELS * PARADE_COLS;
+  // Gezählte Spalten und Stufen auf die Anzeige zusammenfassen
+  const colOf = Uint16Array.from({ length: PARADE_COLS }, (_, i) => Math.floor((i * cols) / PARADE_COLS));
+  const lvlOf = Uint16Array.from({ length: PARADE_LEVELS }, (_, i) => Math.floor((i * levels) / PARADE_LEVELS));
+  const column = new Float64Array(cols);
+  for (let i = 0; i < PARADE_COLS; i++) column[colOf[i]] += p.column[i];
+  const counts = new Float64Array(3 * levels * cols);
+  for (let c = 0; c < 3; c++) {
+    for (let l = 0; l < PARADE_LEVELS; l++) {
+      const src = c * lane + l * PARADE_COLS;
+      const dst = (c * levels + lvlOf[l]) * cols;
+      for (let i = 0; i < PARADE_COLS; i++) counts[dst + colOf[i]] += p.counts[src + i];
+    }
+  }
   const gridRows = new Set([0, 0.25, 0.5, 0.75, 1].map((f) => Math.round((1 - f) * (height - 1))));
   for (let c = 0; c < 3; c++) {
     const [cr, cg, cb] = PARADE_COLORS[c];
-    const x0 = c * (PARADE_COLS + PARADE_GAP);
+    const x0 = c * (cols + gap);
     for (let row = 0; row < height; row++) {
-      const level = PARADE_LEVELS - 1 - row;
+      const level = levels - 1 - row;
       const grid = gridRows.has(row);
-      for (let col = 0; col < PARADE_COLS; col++) {
+      for (let col = 0; col < cols; col++) {
         const o = (row * width + x0 + col) * 4;
-        const total = p.column[col];
+        const total = column[col];
         // Dichte relativ zu gleichmäßig verteilten Stufen (1 = gleichmäßig);
         // Wurzel, damit auch wenige Pixel sichtbar bleiben
-        const d = total ? (p.counts[c * lane + level * PARADE_COLS + col] / total) * PARADE_LEVELS : 0;
+        const d = total ? (counts[(c * levels + level) * cols + col] / total) * levels : 0;
         const v = Math.min(1, Math.sqrt(d) * 0.5);
         if (v <= 0) {
           if (grid) data.set([255, 255, 255, GRID_ALPHA], o);

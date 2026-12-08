@@ -144,6 +144,8 @@ export default {
   "RGB-Parade": "RGB parade",
   "Parade": "Parade",
   "Darstellung des Histogramms": "Histogram display",
+  "Höhe des Histogramms": "Histogram height",
+  "Höhe der Parade": "Parade height",
   "Die drei Farbkanäle übereinander: wie viele Bildpunkte jede Helligkeit hat": "The three color channels on top of each other: how many pixels have each brightness",
   "RGB-Parade: Rot, Grün und Blau nebeneinander. Waagerecht wie im Bild, senkrecht die Helligkeit – so zeigt sich, wo ein Farbstich sitzt.": "RGB parade: red, green and blue side by side. Horizontal as in the image, vertical is brightness – this shows where a color cast sits.",
   "Anteil reiner Schwarztöne": "Share of pure black",

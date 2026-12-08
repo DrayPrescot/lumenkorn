@@ -182,6 +182,9 @@ vergibt sie in der neuen Sprache neu.
   danach, und die Statistik rechnet für diese Fotos neu.
 - **Seitenleiste:** „Projekte“, „Personen“ und „Ordner“ lassen sich per Klick auf die Überschrift
   einklappen.
+- **Breite der Leisten:** Seitenleiste und rechte Leiste werden am Rand breiter oder schmaler
+  gezogen, ein Doppelklick stellt die Breite zurück. Entwickeln und Info merken sich ihre eigene
+  Breite.
 - **Unterordner:** Rechtsklick auf einen Ordner → „Unterordner einbeziehen“ nimmt seine Unterordner
   aus der Bibliothek oder wieder auf. Ob Unterordner standardmäßig dazugehören, steht unter
   Einstellungen → Ordner. Fotos ausgeschlossener Ordner verschwinden aus Raster, Ordnerbaum, Suche
@@ -301,7 +304,8 @@ Der Reiter **Basis** enthält von oben nach unten:
 - **Histogramm** über den Reglern, mit dem Anteil reiner Schwarztöne und ausgebrannter Lichter.
   Ein Schalter darunter zeigt stattdessen die **RGB-Parade** wie in DaVinci Resolve: Rot, Grün und
   Blau nebeneinander, von links nach rechts wie im Bild, unten dunkel, oben hell. So sieht man, wo
-  im Bild ein Farbstich sitzt. Die Wahl bleibt gespeichert.
+  im Bild ein Farbstich sitzt. Die Wahl bleibt gespeichert. Am unteren Rand zieht man Histogramm
+  oder Parade höher.
 - **Weißabgleich:** Bei RAWs Temperatur in Kelvin (2000–25000 K, ausgehend vom
   Kamera-Weißabgleich) und Tönung; bei JPEGs und anderen fertigen Bildern relativ zur Aufnahme.
   „Automatisch“ schätzt die Lichtfarbe und stellt sie neutral.

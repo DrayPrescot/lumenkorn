@@ -30,6 +30,9 @@
   import SlideshowView from "./components/SlideshowView.svelte";
   import SlideshowPlayer from "./components/SlideshowPlayer.svelte";
   import StatsView from "./components/StatsView.svelte";
+  import Splitter from "./components/Splitter.svelte";
+  import { prefs } from "./lib/prefs.svelte";
+  import { DEVELOP, INFO, SIDEBAR, panelWidths } from "./lib/panes";
   import { album } from "./lib/album.svelte";
   import { migrateLocalDocs } from "./lib/docs";
   import { slideshow } from "./lib/slideshow.svelte";
@@ -44,6 +47,18 @@
 
   let sidebarOpen = $state(false); // nur schmale Bildschirme
   let infoOpen = $state(typeof window !== "undefined" ? window.innerWidth > 1100 : true);
+  let winW = $state(typeof window !== "undefined" ? window.innerWidth : 1600);
+
+  // Rechte Leiste: im Entwickeln-Modus die Bearbeitung, sonst (wenn offen) die Infos
+  const developing = $derived(lib.mode === "develop");
+  const panelShown = $derived(
+    lib.mode === "develop" || (infoOpen && lib.view !== "album" && lib.view !== "slideshow" && lib.view !== "stats"),
+  );
+  // Breiten zum Ziehen: Seitenleiste und rechte Leiste (je Modus eigene Breite)
+  const widths = $derived(
+    panelWidths(winW, prefs.sidebarWidth, developing ? prefs.developWidth : prefs.infoWidth, developing ? DEVELOP : INFO, panelShown),
+  );
+  const setPanel = (v: number) => (developing ? (prefs.developWidth = v) : (prefs.infoWidth = v));
   let exportIds = $state<number[] | null>(null);
 
   function openExport() {
@@ -184,11 +199,21 @@
   }
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} bind:innerWidth={winW} />
 
-<div class="app" class:info={(infoOpen && lib.view !== "album" && lib.view !== "slideshow" && lib.view !== "stats") || lib.mode === "develop"}>
+<div class="app" class:info={panelShown} style:--sidebar="{widths.sidebar}px" style:--info="{widths.panel}px">
   <div class="sidebar" class:open={sidebarOpen}>
     <Sidebar />
+    <Splitter
+      edge="right"
+      value={widths.sidebar}
+      min={SIDEBAR.min}
+      max={widths.sidebarMax}
+      def={SIDEBAR.def}
+      label={t("Breite der Seitenleiste")}
+      onchange={(v) => (prefs.sidebarWidth = v)}
+      oncommit={() => prefs.save()}
+    />
   </div>
   {#if sidebarOpen}
     <button class="scrim" aria-label={t("Seitenleiste schließen")} onclick={() => (sidebarOpen = false)}></button>
@@ -225,10 +250,22 @@
     {/if}
   </main>
 
-  {#if lib.mode === "develop" && lib.focused}
-    <div class="info-panel"><DevelopPanel onexport={openExport} /></div>
+  {#snippet panelSplitter()}
+    <Splitter
+      edge="left"
+      value={widths.panel}
+      min={developing ? DEVELOP.min : INFO.min}
+      max={widths.panelMax}
+      def={developing ? DEVELOP.def : INFO.def}
+      label={developing ? t("Breite der Bearbeitungsleiste") : t("Breite der Infoleiste")}
+      onchange={setPanel}
+      oncommit={() => prefs.save()}
+    />
+  {/snippet}
+  {#if developing && lib.focused}
+    <div class="info-panel"><DevelopPanel onexport={openExport} />{@render panelSplitter()}</div>
   {:else if infoOpen && lib.view !== "album" && lib.view !== "slideshow" && lib.view !== "stats"}
-    <div class="info-panel"><InfoPanel onexport={openExport} /></div>
+    <div class="info-panel"><InfoPanel onexport={openExport} />{@render panelSplitter()}</div>
   {/if}
 </div>
 
@@ -344,6 +381,7 @@
   }
   .sidebar,
   .info-panel {
+    position: relative;
     min-height: 0;
   }
   main {

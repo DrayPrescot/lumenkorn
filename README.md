@@ -144,6 +144,8 @@ the catalog before you let Lumenkorn loose on your whole collection.
 - **Statistics** shows the photos of the current view by camera, lens, focal length, aperture,
   shutter speed, ISO, month or year, time of day, keyword, person, country, file type and rating.
   Clicking an entry filters by it.
+- **Panel widths:** drag the edge of the sidebar or of the panel on the right to resize it;
+  double-click resets it. Develop and the info panel each keep their own width.
 - **Metadata** (info panel → "Edit"): title, description, author, copyright, capture time
   (set, or shift for many photos), camera, lens, focal length, aperture, exposure time and ISO.
   Stored in the catalog and in an XMP sidecar (`photo.xmp`, or the existing `photo.ext.xmp`);
@@ -182,7 +184,8 @@ the catalog before you let Lumenkorn loose on your whole collection.
 - Above the sliders, a histogram of the preview with the share of pure black and blown
   highlights. A switch below it shows an **RGB parade** instead, as in DaVinci Resolve: red,
   green and blue side by side, left to right as in the image, brightness from bottom to top, so a
-  color cast shows where it sits. The choice is remembered.
+  color cast shows where it sits. The choice is remembered. Drag the bottom edge to make the
+  histogram or parade taller.
 - White balance (in Kelvin for RAW files, with **Automatic**), exposure, contrast, highlights, shadows,
   whites, blacks, clarity, dehaze,
   vibrance, saturation and sharpening. **Auto** (`Ctrl+U`) sets the tone sliders for a

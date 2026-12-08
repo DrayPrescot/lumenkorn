@@ -11,6 +11,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
   and blue side by side (left to right as in the image, brightness bottom to top). The switch
   sits below the histogram, next to the image size; Lumenkorn remembers the choice. The parade
   is only computed while it is shown.
+- Resizable panes: drag the right edge of the sidebar, the left edge of the panel on the right
+  and the bottom edge of the histogram or parade. Double-click resets a size, arrow keys move a
+  focused edge. Develop and library info remember their own width, histogram and parade their
+  own height. The histogram and parade are now drawn at the screen's real resolution.
 - Portrait retouch: **Remove skin blemishes** in the Repair tab finds pimples, red spots, small
   marks and raised bumps (a light and a dark half side by side) on facial skin and removes them.
   Three levels (Gentle, Normal, Thorough) set how faint a spot may be; Thorough also searches
