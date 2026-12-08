@@ -94,6 +94,7 @@
   <li>White balance, exposure, contrast, highlights, shadows, whites, blacks, clarity, dehaze, vibrance, saturation and sharpening.</li>
   <li>HSL for eight color ranges with an eyedropper, color grading with color wheels, and a tone curve for RGB and each channel.</li>
   <li>Black and white with its own gray mix.</li>
+  <li>Above the sliders, a histogram or the RGB parade, which shows red, green and blue side by side, so you can see where a color cast sits. The sidebar, the right panel and the histogram can be dragged larger.</li>
   <li>Lens correction for distortion, color fringes and vignetting, either from the camera's own data or from the Lensfun profiles for about 1,500 lenses.</li>
   <li>Crop and rotate, with automatic horizon leveling.</li>
   <li>Local adjustments with gradients, brush, color range and AI masks.</li>
@@ -132,8 +133,12 @@
       <figcaption>A high-ISO photo at 117 %, before and after AI noise reduction.</figcaption>
     </figure>
 <p>The noise reduction removes noise and keeps fine structures such as feathers. Color noise gets a pass of its own. With AI repair, dust spots, power lines, signs or people disappear from the picture.</p>
+<h3 id="skin-retouch">Skin retouch</h3>
+<p><strong>Remove skin blemishes</strong> finds pimples, red spots, small marks and bumps on the facial skin in portraits and removes them. Eyes, brows, lips and the hairline are left out, and moles stay unless you choose otherwise. Three levels set how thoroughly it searches. The spots become a normal repair whose selection you can extend or reduce with the brush.</p>
 <h3 id="superres">Super resolution</h3>
 <p>Super resolution doubles the width and height of a photo, for a large print or a tight crop. Lumenkorn saves the result as a new lossless DNG next to the original, which stays unchanged. The new photo takes over the edit, rating and keywords. Noise reduction, repairs and lens correction are built in, everything else stays adjustable. The model is <a href="https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl">2xNomosUni Compact</a> by Philip Hofmann (CC BY 4.0). Compared with SwinIR, Swin2SR, Real-ESRGAN and SPAN on photos from seven cameras, it gave the best result. On the processor a 24-megapixel photo takes about a minute; with the graphics card switched on for AI, the model runs about ten times faster.</p>
+<h3 id="relighting">Relighting</h3>
+<p>In the <strong>Light</strong> tab you place up to eight new lights in a photo, such as a warm light from the side on a face or a backlight behind the subject. You drag the light and the point it aims at on the image, and set strength, distance, softness and color. The color is a temperature in Kelvin or any RGB color, which works like a color gel. Each light casts shadows, for example from the nose onto the cheek. The existing light can be darkened so the new lights stand out. The model <a href="https://github.com/microsoft/MoGe">MoGe-2</a> by Microsoft Research (MIT) estimates once per photo where each point lies in space and which way its surface faces.</p>
 </section>
 <section id="find" class="chapter">
 <p class="step-label">4 / 5</p>

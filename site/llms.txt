@@ -17,11 +17,13 @@ catalog and never changes the original files. Interface in English and German.
   compare up to 12 photos.
 - Develop: non-destructive RAW development following darktable's scene-referred workflow
   (translated to Rust), lens correction (camera data or Lensfun), HSL, color grading, tone
-  curve, local masks, presets, export to JPEG, TIFF, PNG or DNG. Runs on the GPU (DirectX 12, Vulkan) or CPU.
+  curve, local masks, presets, histogram or RGB parade, export to JPEG, TIFF, PNG or DNG. Runs on the GPU (DirectX 12, Vulkan) or CPU.
 - Auto in your style: Auto tone that learns from the user's own edits, per camera.
 - AI (optional, offline): keywords and search by content (CLIP), masks for subject, sky,
   people and animals, noise reduction (DRUNet), object removal (LaMa), face grouping,
-  super resolution (2x, 2xNomosUni Compact by Philip Hofmann, CC BY 4.0) into a new lossless DNG.
+  super resolution (2x, 2xNomosUni Compact by Philip Hofmann, CC BY 4.0) into a new lossless DNG,
+  automatic removal of skin blemishes in portraits, relighting with up to eight new lights that
+  cast shadows, in Kelvin or RGB colors (MoGe-2 by Microsoft Research, MIT).
 - Statistics: cameras, lenses, focal lengths, apertures, shutter speeds, ISO, keywords, people,
   countries, file types and ratings of the photos in the current view; click an entry to filter.
 - Map: photos on an OpenStreetMap map, place names; off on a new installation, switched on in the settings.

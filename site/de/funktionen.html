@@ -94,6 +94,7 @@
   <li>Weißabgleich, Belichtung, Kontrast, Lichter, Tiefen, Weiß, Schwarz, Klarheit, Dunst entfernen, Dynamik, Sättigung und Schärfen.</li>
   <li>HSL für acht Farbbereiche mit Pipette, Color Grading mit Farbrädern und eine Gradationskurve für RGB und die einzelnen Kanäle.</li>
   <li>Schwarzweiß mit eigener Graumischung.</li>
+  <li>Über den Reglern ein Histogramm oder die RGB-Parade, die Rot, Grün und Blau nebeneinander zeigt. So sieht man, wo im Bild ein Farbstich sitzt. Seitenleiste, rechte Leiste und Histogramm lassen sich größer ziehen.</li>
   <li>Objektivkorrektur für Verzeichnung, Farbsäume und Vignettierung, entweder aus den Daten der Kamera oder aus den Lensfun-Profilen für rund 1.500 Objektive.</li>
   <li>Zuschneiden und Drehen, der Horizont lässt sich automatisch ausrichten.</li>
   <li>Lokale Anpassungen mit Verläufen, Pinsel, Farbbereich und KI-Masken.</li>
@@ -132,8 +133,12 @@
       <figcaption>Ein Foto mit hoher ISO in 117 %, vor und nach der KI-Rauschreduzierung.</figcaption>
     </figure>
 <p>Die Rauschreduzierung entfernt Rauschen und lässt feine Strukturen wie Federn stehen. Farbrauschen bekommt einen eigenen Durchgang. Mit der KI-Reparatur verschwinden Staubflecken, Stromleitungen, Schilder oder Personen aus dem Bild.</p>
+<h3 id="hautretusche">Hautretusche</h3>
+<p><strong>Hautunreinheiten entfernen</strong> sucht in Porträts Pickel, Rötungen, kleine Flecken und Erhebungen auf der Gesichtshaut und entfernt sie. Augen, Brauen, Lippen und der Haaransatz bleiben ausgespart, Muttermale ebenfalls, außer du wählst „Muttermale auch entfernen“. Drei Stufen legen fest, wie gründlich gesucht wird. Die gefundenen Stellen werden eine normale Reparatur, deren Auswahl du mit dem Pinsel erweitern oder verkleinern kannst.</p>
 <h3 id="superaufloesung">Super-Auflösung</h3>
 <p>Die Super-Auflösung verdoppelt Breite und Höhe eines Fotos, etwa für einen großen Druck oder einen engen Ausschnitt. Lumenkorn speichert das Ergebnis als neue, verlustfreie DNG-Datei neben dem Original, das unverändert bleibt. Das neue Foto übernimmt Bearbeitung, Bewertung und Schlagworte. Rauschreduzierung, Reparaturen und Objektivkorrektur sind eingerechnet, alles andere bleibt einstellbar. Das Modell ist <a href="https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl">2xNomosUni Compact</a> von Philip Hofmann (CC BY 4.0). Im Vergleich mit SwinIR, Swin2SR, Real-ESRGAN und SPAN an Fotos von sieben Kameras lieferte es das beste Ergebnis. Auf dem Prozessor braucht ein 24-Megapixel-Foto etwa eine Minute; ist die Grafikkarte für die KI eingeschaltet, rechnet das Modell etwa zehnmal so schnell.</p>
+<h3 id="neubelichtung">Neubelichtung</h3>
+<p>Im Reiter <strong>Licht</strong> setzt du bis zu acht neue Lampen ins Foto, etwa ein warmes Licht von der Seite auf ein Gesicht oder ein Gegenlicht hinter das Motiv. Lampe und beleuchteten Punkt ziehst du auf dem Bild, dazu kommen Stärke, Abstand, Weichheit und Farbe. Die Farbe ist eine Farbtemperatur in Kelvin oder eine beliebige RGB-Farbe, die wie eine Farbfolie wirkt. Jede Lampe wirft Schatten, etwa von der Nase auf die Wange. Das vorhandene Licht lässt sich abdunkeln, damit die neuen Lampen mehr Gewicht bekommen. Wo jeder Bildpunkt im Raum liegt und wohin seine Fläche zeigt, schätzt das Modell <a href="https://github.com/microsoft/MoGe">MoGe-2</a> von Microsoft Research (MIT) einmal je Foto.</p>
 </section>
 <section id="finden" class="chapter">
 <p class="step-label">4 / 5</p>

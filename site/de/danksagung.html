@@ -74,6 +74,7 @@
         <tr><td><a href="https://github.com/cszn/KAIR">DRUNet</a></td><td>Kai Zhang et al. (KAIR)</td><td>Rauschreduzierung</td><td>MIT</td></tr>
         <tr><td><a href="https://github.com/advimman/lama">LaMa</a></td><td>Samsung AI; via <a href="https://github.com/opencv/opencv_zoo">OpenCV Model Zoo</a></td><td>Objekte entfernen</td><td>Apache-2.0</td></tr>
         <tr><td><a href="https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl">2xNomosUni Compact</a></td><td>Philip Hofmann (<a href="https://github.com/Phhofm/models">Phhofm/models</a>); Netz SRVGGNetCompact aus <a href="https://github.com/xinntao/Real-ESRGAN">Real-ESRGAN</a> (Xintao Wang et al., BSD-3-Clause); auf deinem Rechner nach ONNX umgewandelt</td><td>Super-Auflösung</td><td><a href="https://creativecommons.org/licenses/by/4.0/deed.de">CC BY 4.0</a></td></tr>
+        <tr><td><a href="https://github.com/microsoft/MoGe">MoGe-2</a></td><td>Ruicheng Wang et al., Microsoft Research; Bildteil <a href="https://github.com/facebookresearch/dinov2">DINOv2</a> von Meta (Apache-2.0); ONNX: <a href="https://huggingface.co/Ruicheng/moge-2-vits-normal-onnx">Hugging Face</a></td><td>Neubelichtung (Tiefe und Ausrichtung der Flächen)</td><td>MIT</td></tr>
         <tr><td><a href="https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet">YuNet</a></td><td>Shiqi Yu et al.; OpenCV Model Zoo</td><td>Gesichter finden</td><td>MIT</td></tr>
         <tr><td><a href="https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface">SFace</a></td><td>Yaoyao Zhong et al.; OpenCV Model Zoo</td><td>Personen wiedererkennen</td><td>Apache-2.0</td></tr>
       </tbody>
@@ -136,6 +137,7 @@
       <li>Objektivmodelle von Lensfun/Hugin, die DNG-Opcodes WarpRectilinear und FixVignetteRadial, die Bedeutung der Sony-Korrekturdaten, wie sie <a href="https://github.com/darktable-org/darktable">darktable</a> und <a href="https://github.com/Beep6581/RawTherapee">RawTherapee</a> herausgearbeitet haben, und die Panasonic-Verzeichnungsdaten nach Raphaël Rigo (<a href="https://github.com/trou/panasonic-rw2">trou/panasonic-rw2</a>).</li>
       <li>Harris-Ecken, BRIEF-Deskriptoren, RANSAC und Hartley-Normierung zum Ausrichten; Laplace-Pyramiden (Burt und Adelson) für Focus Stacking.</li>
       <li>Rückprojektion (Michal Irani und Shmuel Peleg), damit die Super-Auflösung Farben und Helligkeit des Originals behält.</li>
+      <li>Der geführte Filter (Kaiming He, Jian Sun und Xiaoou Tang), die Schätzung von Brennweite und Tiefenversatz aus MoGe und Interleaved Gradient Noise (Jorge Jimenez) für die Schlagschatten, für die Neubelichtung.</li>
     </ul>
 
     <h2 id="entwicklung">Entwicklung und Tests</h2>
