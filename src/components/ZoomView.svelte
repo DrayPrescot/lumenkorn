@@ -208,7 +208,10 @@
       const x0 = c(-L / DW);
       const y0 = c(-T / DH);
       const r = { x: x0, y: y0, w: c((W - L) / DW) - x0, h: c((H - T) / DH) - y0 };
-      if (r.w <= 0 || r.h <= 0) return;
+      if (r.w <= 0 || r.h <= 0) {
+        detPending = false;
+        return;
+      }
       const seq = ++detSeq;
       const url = await fn(r, Math.min(1, Z)).catch(() => null);
       if (seq !== detSeq) {

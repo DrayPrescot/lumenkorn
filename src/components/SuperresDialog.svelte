@@ -99,14 +99,14 @@
 
 <div class="backdrop" role="presentation" onclick={() => !busy && onclose()}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-  <form
-    class="dialog"
-    onclick={(e) => e.stopPropagation()}
-    onsubmit={(e) => {
-      e.preventDefault();
-      run();
-    }}
-  >
+  <div class="dialog" role="dialog" aria-modal="true" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+    <form
+      style="display: contents"
+      onsubmit={(e) => {
+        e.preventDefault();
+        run();
+      }}
+    >
     <h3>{t("Super-Auflösung")}</h3>
 
     {#if !plans}
@@ -168,7 +168,8 @@
         {/if}
       </button>
     </div>
-  </form>
+    </form>
+  </div>
 </div>
 
 <style>

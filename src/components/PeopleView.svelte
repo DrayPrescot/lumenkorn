@@ -103,7 +103,8 @@
     setGroup(p, group);
   }
 
-  let review = $state<{ person: Person; faces: FaceInfo[] } | null>(null);
+  let review = $state.raw<{ person: Person; faces: FaceInfo[] } | null>(null);
+  let reviewToken = 0;
   let names = $state<Record<number, string>>({});
   /** Benannte Person, deren Name gerade bearbeitet wird */
   let editing = $state<number | null>(null);
@@ -119,9 +120,18 @@
       lib.notify(String(e), "error");
     }
     await lib.refreshPeople();
-    if (review) {
-      const p = lib.people.find((x) => x.id === review!.person.id);
-      review = p ? { person: p, faces: await api.personFaces(p.id) } : null;
+    const openId = review?.person.id;
+    if (openId !== undefined) {
+      const tok = ++reviewToken;
+      const p = lib.people.find((x) => x.id === openId);
+      if (!p) {
+        review = null;
+      } else {
+        const faces = await api.personFaces(p.id);
+        if (tok === reviewToken && review?.person.id === openId) {
+          review = { person: p, faces };
+        }
+      }
     }
     return ok;
   }
@@ -139,12 +149,18 @@
   async function reopen(id: number) {
     const p = lib.people.find((x) => x.id === id);
     if (p) await openReview(p);
-    else review = null;
+    else {
+      reviewToken++;
+      review = null;
+    }
   }
 
   async function openReview(p: Person) {
+    const tok = ++reviewToken;
     picked = new Set();
-    review = { person: p, faces: await api.personFaces(p.id) };
+    pageOf = { ...pageOf, review: 0 };
+    const faces = await api.personFaces(p.id);
+    if (tok === reviewToken) review = { person: p, faces };
   }
 
   // --- Mehrere Gesichter auswählen (Klick, Strg-Klick, Umschalt-Klick) ---------
@@ -266,7 +282,7 @@
       </p>
     {/if}
     <div class="faces">
-      {#each review.faces as f (f.id)}
+      {#each pageItems(review.faces, "review") as f (f.id)}
         <div class="face" class:suggested={!f.confirmed} class:picked={picked.has(f.id)}>
           <button class="pick" aria-pressed={picked.has(f.id)} aria-label={t("Auswählen")} onclick={(e) => pick(e, f.id)}>
             <img src={faceUrl(f.id)} alt="" loading="lazy" />
@@ -281,6 +297,7 @@
         </div>
       {/each}
     </div>
+    {@render pager("review", review.faces.length)}
   {:else}
     {#if st && !st.ready}
       <div class="box">

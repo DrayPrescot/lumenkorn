@@ -23,19 +23,23 @@ fn add(n: usize) {
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         add(l.size());
+        // SAFETY: `l` erfüllt die Vorbedingungen von `GlobalAlloc::alloc`.
         unsafe { System.alloc(l) }
     }
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
         add(l.size());
+        // SAFETY: `l` erfüllt die Vorbedingungen von `GlobalAlloc::alloc_zeroed`.
         unsafe { System.alloc_zeroed(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         CURRENT.fetch_sub(l.size(), Relaxed);
+        // SAFETY: `p` und `l` stammen vom Aufrufer nach dem Vertrag von `GlobalAlloc::dealloc`.
         unsafe { System.dealloc(p, l) }
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
         CURRENT.fetch_sub(l.size(), Relaxed);
         add(n);
+        // SAFETY: `p`, `l` und `n` erfüllen die Vorbedingungen von `GlobalAlloc::realloc`.
         unsafe { System.realloc(p, l, n) }
     }
 }

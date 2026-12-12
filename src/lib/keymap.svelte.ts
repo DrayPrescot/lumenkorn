@@ -118,8 +118,15 @@ function same(a: Combo, b: Combo): boolean {
 
 function load(): Record<string, string[]> {
   try {
-    const v = JSON.parse(localStorage.getItem(STORE) ?? "{}");
-    return v && typeof v === "object" ? v : {};
+    const v: unknown = JSON.parse(localStorage.getItem(STORE) ?? "{}");
+    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+    const out: Record<string, string[]> = {};
+    for (const [k, val] of Object.entries(v)) {
+      if (Array.isArray(val) && val.every((x): x is string => typeof x === "string")) {
+        out[k] = val;
+      }
+    }
+    return out;
   } catch {
     return {};
   }
@@ -133,7 +140,7 @@ class Keymap {
   recording = $state(false);
 
   keys(id: string): string[] {
-    return this.custom[id] ?? ACTIONS.find((a) => a.id === id)?.keys ?? [];
+    return (Object.hasOwn(this.custom, id) ? this.custom[id] : undefined) ?? ACTIONS.find((a) => a.id === id)?.keys ?? [];
   }
 
   /** Passt das Tastenereignis zum Befehl? */

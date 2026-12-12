@@ -64,7 +64,8 @@ fn read_up_to(f: &mut File, buf: &mut [u8]) -> std::io::Result<usize> {
 
 /// Liest EXIF und Abmessungen. Fehler führen zu leeren Feldern, nie zum Abbruch.
 pub fn read(path: &Path, kind: ImageKind) -> Metadata {
-    let mut m = read_exif(path).unwrap_or_default();
+    let (exif, raw_dims) = read_exif_and_dims(path, kind == ImageKind::Raw);
+    let mut m = exif.unwrap_or_default();
 
     if lumenkorn_develop::exr_io::is_exr(path) {
         if let Some((w, h)) = lumenkorn_develop::exr_io::dimensions(path) {
@@ -86,7 +87,7 @@ pub fn read(path: &Path, kind: ImageKind) -> Metadata {
     // Größenangabe nicht. Die Sensormaße stehen in den Unter-IFDs.
     if kind == ImageKind::Raw
         && m.width.max(m.height).unwrap_or(0) < 1000
-        && let Some((w, h)) = tiff_raw_dims(path)
+        && let Some((w, h)) = raw_dims.or_else(|| tiff_raw_dims(path))
     {
         m.width = Some(w as i64);
         m.height = Some(h as i64);
@@ -122,45 +123,106 @@ fn tiff_raw_dims_in(d: &[u8]) -> Option<(u32, u32)> {
     best.filter(|(w, h)| *w >= 160 && *h >= 160)
 }
 
-/// Aufnahmezeit, EXIF-Ausrichtung und Kamera, zuerst nur aus dem ersten MB der Datei
-/// (Import von einer langsamen Speicherkarte): `kamadak-exif` liest
-/// TIFF-basierte RAWs sonst vollständig ein – bei 500 Fotos über 10 GB von
-/// der Karte. Steht dort kein Datum, wird die ganze Datei gelesen.
+/// Aufnahmezeit, EXIF-Ausrichtung und Kamera – nutzt denselben Kopf-zuerst-Leser
+/// wie [`read`] (für TIFF/RAW erst 1 MiB, nur bei ausgelagertem IFD den Rest).
 pub fn read_capture(path: &Path) -> (Option<String>, Option<i64>, Option<String>) {
-    let mut head = Vec::new();
-    if let Ok(f) = File::open(path) {
-        let _ = f.take(1 << 20).read_to_end(&mut head);
-    }
-    exif_from(&mut std::io::Cursor::new(&head))
-        .filter(|m| m.captured_at.is_some())
-        .or_else(|| read_exif(path))
-        .map_or((None, None, None), |m| {
-            (m.captured_at, m.orientation, m.camera)
-        })
+    read_exif(path).map_or((None, None, None), |m| {
+        (m.captured_at, m.orientation, m.camera)
+    })
 }
 
 fn read_exif(path: &Path) -> Option<Metadata> {
-    let file = File::open(path).ok()?;
-    exif_from(&mut BufReader::new(file))
+    read_exif_and_dims(path, false).0
 }
 
+fn read_exif_and_dims(path: &Path, want_raw_dims: bool) -> (Option<Metadata>, Option<(u32, u32)>) {
+    let Ok(file) = File::open(path) else {
+        return (None, None);
+    };
+    exif_from_with_dims(&mut BufReader::new(file), want_raw_dims)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TiffKind {
+    Standard,
+    Rw2,
+    OrfLe,
+    OrfBe,
+}
+
+#[cfg(test)]
 fn exif_from<R: BufRead + Seek>(reader: &mut R) -> Option<Metadata> {
+    exif_from_with_dims(reader, false).0
+}
+
+fn exif_from_with_dims<R: BufRead + Seek>(
+    reader: &mut R,
+    want_raw_dims: bool,
+) -> (Option<Metadata>, Option<(u32, u32)>) {
+    let Ok(head) = reader.fill_buf() else {
+        return (None, None);
+    };
     // Panasonic RW2 („IIU“) und Olympus ORF („IIRO“, „IIRS“, „MMOR“) sind TIFF
     // mit eigener Kennung, die `kamadak-exif` nicht erkennt – ohne Sonderweg
     // fehlten Ausrichtung, Datum und Kamera.
-    let head = reader.fill_buf().ok()?;
-    let le = match head.get(0..4)? {
-        [b'I', b'I', 0x55, 0] | [b'I', b'I', b'R', b'O'] | [b'I', b'I', b'R', b'S'] => Some(true),
-        [b'M', b'M', b'O', b'R'] => Some(false),
+    let kind = match head.get(0..4) {
+        Some(b"II*\0") | Some(b"MM\0*") => Some(TiffKind::Standard),
+        Some([b'I', b'I', 0x55, 0]) => Some(TiffKind::Rw2),
+        Some(b"IIRO") | Some(b"IIRS") => Some(TiffKind::OrfLe),
+        Some(b"MMOR") => Some(TiffKind::OrfBe),
         _ => None,
     };
-    if let Some(le) = le {
-        let mut buf = exif_guard::read_limited(reader)?;
-        buf[2..4].copy_from_slice(if le { &[42, 0] } else { &[0, 42] });
-        return exif_from_tiff(buf);
+    let Some(kind) = kind else {
+        let exif = exif_guard::read_container(reader);
+        return (exif.as_ref().map(exif_fields), None);
+    };
+
+    // TIFF/RAW zuerst nur bis 1 MiB lesen: IFD0, ExifIFD und GPSIFD liegen bei
+    // fast allen Kameras am Anfang; den Rest der Datei (20–100 MB) nur laden,
+    // wenn ein relevantes IFD oder ein Feldwert tatsächlich dahinter liegt.
+    let mut buf = Vec::new();
+    if reader
+        .by_ref()
+        .take(exif_guard::TIFF_HEAD_BYTES as u64)
+        .read_to_end(&mut buf)
+        .is_err()
+        || buf.len() < 8
+    {
+        return (None, None);
     }
-    let exif = exif_guard::read_container(reader)?;
-    Some(exif_fields(&exif))
+    match kind {
+        TiffKind::Rw2 | TiffKind::OrfLe => buf[2..4].copy_from_slice(&[42, 0]),
+        TiffKind::OrfBe => buf[2..4].copy_from_slice(&[0, 42]),
+        TiffKind::Standard => {}
+    }
+    let raw_dims = want_raw_dims.then(|| tiff_raw_dims_in(&buf)).flatten();
+    let mut complete_file = buf.len() < exif_guard::TIFF_HEAD_BYTES;
+    if !complete_file && exif_guard::tiff_needs_more(&buf) {
+        if !exif_guard::read_rest_limited(reader, &mut buf) {
+            return (None, raw_dims);
+        }
+        complete_file = true;
+    }
+
+    if kind == TiffKind::Standard {
+        let meta = exif_guard::read_tiff(buf).map(|e| exif_fields(&e));
+        return (meta, raw_dims);
+    }
+
+    // RW2 legt Datum/Belichtung/GPS teils nur ins eingebettete JPEG (Tag 0x002E),
+    // das über 1 MiB hinausreichen kann: fehlt Datum oder Belichtung noch, den
+    // Rest nachladen und erneut auswerten.
+    if kind == TiffKind::Rw2 && !complete_file {
+        let meta = exif_from_tiff(buf.clone());
+        let incomplete = meta
+            .as_ref()
+            .is_none_or(|m| m.captured_at.is_none() || m.exposure.is_none());
+        if incomplete && exif_guard::read_rest_limited(reader, &mut buf) {
+            return (exif_from_tiff(buf), raw_dims);
+        }
+        return (meta, raw_dims);
+    }
+    (exif_from_tiff(buf), raw_dims)
 }
 
 /// TIFF-RAW mit korrigierter Kennung. RW2 legt Datum und Belichtung oft nur
@@ -321,11 +383,10 @@ fn gps(exif: &exif::Exif) -> Option<(f64, f64)> {
 }
 
 /// Nur den Aufnahmeort lesen (Nachtragen für Fotos, die vor dem Lesen von
-/// GPS-Daten in den Katalog kamen).
+/// GPS-Daten in den Katalog kamen). Nutzt denselben 1-MiB-Kopf-Leser wie [`read`],
+/// liest also bei RAWs ohne GPS nicht die gesamte Datei.
 pub fn read_gps(path: &Path) -> Option<(f64, f64)> {
-    let file = File::open(path).ok()?;
-    let exif = exif_guard::read_container(&mut BufReader::new(file))?;
-    gps(&exif)
+    read_exif(path).and_then(|m| m.gps)
 }
 
 /// `2024:06:01 14:03:22` → `2024-06-01T14:03:22`
@@ -476,5 +537,121 @@ mod tests {
         changed[10] ^= 0xff;
         std::fs::write(&b, &changed).unwrap();
         assert_ne!(quick_hash(&b).unwrap(), h1);
+    }
+
+    /// Synthetisches TIFF mit Datum und optional GPS am Anfang oder hinter 1 MiB.
+    fn tiff_with_exif(at_offset: usize, with_gps: bool) -> Vec<u8> {
+        use exif::{Field, In, Rational, Tag, Value};
+        let mut w = exif::experimental::Writer::new();
+        let date = Field {
+            tag: Tag::DateTimeOriginal,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"2026:10:11 14:32:10".to_vec()]),
+        };
+        w.push_field(&date);
+        let lat_ref = Field {
+            tag: Tag::GPSLatitudeRef,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"N".to_vec()]),
+        };
+        let lat = Field {
+            tag: Tag::GPSLatitude,
+            ifd_num: In::PRIMARY,
+            value: Value::Rational(vec![
+                Rational { num: 48, denom: 1 },
+                Rational { num: 8, denom: 1 },
+                Rational { num: 0, denom: 1 },
+            ]),
+        };
+        let lon_ref = Field {
+            tag: Tag::GPSLongitudeRef,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"E".to_vec()]),
+        };
+        let lon = Field {
+            tag: Tag::GPSLongitude,
+            ifd_num: In::PRIMARY,
+            value: Value::Rational(vec![
+                Rational { num: 11, denom: 1 },
+                Rational { num: 34, denom: 1 },
+                Rational { num: 0, denom: 1 },
+            ]),
+        };
+        if with_gps {
+            w.push_field(&lat_ref);
+            w.push_field(&lat);
+            w.push_field(&lon_ref);
+            w.push_field(&lon);
+        }
+        let mut raw = std::io::Cursor::new(Vec::new());
+        w.write(&mut raw, false).unwrap();
+        let mut d = raw.into_inner();
+        if at_offset == 0 {
+            // 2 MiB Nullbytes als „RAW-Sensordaten“ anhängen
+            d.resize(2 << 20, 0);
+            return d;
+        }
+        // IFD0 + Werte hinter `at_offset` schieben (wie TIFF mit IFD am Dateiende)
+        let mut shifted = vec![0u8; at_offset + d.len()];
+        shifted[0..4].copy_from_slice(&d[0..4]);
+        let ifd0 = u32::from_be_bytes(d[4..8].try_into().unwrap()) + at_offset as u32;
+        shifted[4..8].copy_from_slice(&ifd0.to_be_bytes());
+        // Alle Offsets im Writer-Block um `at_offset` anheben
+        let mut body = d.clone();
+        fn patch_ifd(buf: &mut [u8], ofs: usize, delta: u32) {
+            let n = u16::from_be_bytes(buf[ofs..ofs + 2].try_into().unwrap()) as usize;
+            for i in 0..n {
+                let e = ofs + 2 + i * 12;
+                let tag = u16::from_be_bytes(buf[e..e + 2].try_into().unwrap());
+                let typ = u16::from_be_bytes(buf[e + 2..e + 4].try_into().unwrap());
+                let count = u32::from_be_bytes(buf[e + 4..e + 8].try_into().unwrap()) as usize;
+                let elem = match typ {
+                    1 | 2 | 6 | 7 => 1,
+                    3 | 8 => 2,
+                    4 | 9 | 11 => 4,
+                    5 | 10 | 12 => 8,
+                    _ => 0,
+                };
+                if tag == 0x8769 || tag == 0x8825 {
+                    let target = u32::from_be_bytes(buf[e + 8..e + 12].try_into().unwrap());
+                    patch_ifd(buf, target as usize, delta);
+                    buf[e + 8..e + 12].copy_from_slice(&(target + delta).to_be_bytes());
+                } else if elem * count > 4 {
+                    let v = u32::from_be_bytes(buf[e + 8..e + 12].try_into().unwrap());
+                    buf[e + 8..e + 12].copy_from_slice(&(v + delta).to_be_bytes());
+                }
+            }
+        }
+        patch_ifd(&mut body, 8, at_offset as u32);
+        shifted[at_offset + 8..].copy_from_slice(&body[8..]);
+        shifted
+    }
+
+    #[test]
+    fn tiff_head_first_skips_body_even_without_gps() {
+        for with_gps in [true, false] {
+            let file = tiff_with_exif(0, with_gps);
+            let mut cur = std::io::Cursor::new(file);
+            let m = exif_from(&mut cur).expect("EXIF im Kopf");
+            assert_eq!(m.captured_at.as_deref(), Some("2026-10-11T14:32:10"));
+            assert_eq!(m.gps.is_some(), with_gps);
+            // Hat den 2-MiB-Körper nicht eingelesen
+            assert!(
+                cur.position() <= exif_guard::TIFF_HEAD_BYTES as u64,
+                "gelesen: {} Bytes",
+                cur.position()
+            );
+        }
+    }
+
+    #[test]
+    fn tiff_trailing_ifd_falls_back_to_full_file() {
+        let file = tiff_with_exif(1_500_000, true);
+        let mut cur = std::io::Cursor::new(file);
+        let m = exif_from(&mut cur).expect("EXIF im Dateiende");
+        assert_eq!(m.captured_at.as_deref(), Some("2026-10-11T14:32:10"));
+        let (lat, lon) = m.gps.expect("GPS im Dateiende");
+        assert!((lat - 48.133333).abs() < 1e-4);
+        assert!((lon - 11.566667).abs() < 1e-4);
     }
 }

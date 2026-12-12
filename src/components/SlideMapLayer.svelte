@@ -1,8 +1,9 @@
 <script lang="ts" module>
   import { mapData, type MapData } from "../lib/slideMap";
 
-  // Kartendaten einmal laden, für alle Ebenen gemeinsam
-  let shared = $state<MapData | null>(null);
+  // Kartendaten einmal laden, für alle Ebenen gemeinsam (`$state.raw`:
+  // Hunderttausende unveränderliche Koordinaten-Tupel nicht tief proxien)
+  let shared = $state.raw<MapData | null>(null);
   let loading = false;
   function ensureData() {
     if (shared || loading) return;
@@ -17,6 +18,7 @@
 <script lang="ts">
   // Karte der Diashow in der Bühne (Vorschau und Vollbild): Flug beim
   // Ortswechsel oder alle Orte am Ende.
+  import { untrack } from "svelte";
   import { drawMapLeg, drawOverview, type MapLeg, type MapPlace } from "../lib/slideMap";
 
   /** `font`: CSS-Schriftfamilie der Diashow */
@@ -29,19 +31,29 @@
   ensureData();
 
   $effect(() => {
-    if (!canvas || !w || !h) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const cw = Math.round(w * dpr);
-    const ch = Math.round(h * dpr);
-    if (canvas.width !== cw || canvas.height !== ch) {
-      canvas.width = cw;
-      canvas.height = ch;
-    }
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (leg) drawMapLeg(ctx, cw, ch, leg, p, shared, style);
-    else if (places) drawOverview(ctx, cw, ch, places, p, shared, style);
+    const cv = canvas;
+    const width = w;
+    const height = h;
+    const curLeg = leg;
+    const curPlaces = places;
+    const progress = p;
+    const data = shared;
+    const curStyle = style;
+    if (!cv || !width || !height) return;
+    untrack(() => {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const cw = Math.round(width * dpr);
+      const ch = Math.round(height * dpr);
+      if (cv.width !== cw || cv.height !== ch) {
+        cv.width = cw;
+        cv.height = ch;
+      }
+      const ctx = cv.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (curLeg) drawMapLeg(ctx, cw, ch, curLeg, progress, data, curStyle);
+      else if (curPlaces) drawOverview(ctx, cw, ch, curPlaces, progress, data, curStyle);
+    });
   });
 </script>
 

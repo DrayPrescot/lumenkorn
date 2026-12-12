@@ -30,6 +30,7 @@ import {
 } from "./api";
 import { lib } from "./store.svelte";
 import { History } from "./history";
+import { canonicalJson, paramsEqual } from "./paramsEqual";
 import { SaveQueue } from "./saveQueue";
 import type { ImageSummary } from "./api";
 import { editAspect } from "./layout";
@@ -106,12 +107,12 @@ export function describeShape(s: MaskShape): string {
   }
 }
 
-const same = (a: DevelopParams, b: DevelopParams) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a: DevelopParams, b: DevelopParams) => paramsEqual(a, b);
 /** Obergrenze für den Rückgängig-Verlauf (Zeichen der JSON-Darstellung, grob 50 MB) */
 const UNDO_MAX_CHARS = 50_000_000;
 const clone = (p: DevelopParams): DevelopParams => JSON.parse(JSON.stringify(p));
-/** Serialisierte Standardwerte: Vergleiche „unverändert/Standard“ laufen über Zeichenketten */
-const DEFAULT_JSON = JSON.stringify(DEFAULT_PARAMS);
+/** Kanonisch serialisierte Standardwerte: Vergleiche „unverändert/Standard“ sind unabhängig von der Schlüsselreihenfolge */
+const DEFAULT_JSON = canonicalJson(DEFAULT_PARAMS);
 
 /** Übertragen wird ausschließlich der Reiter „Basis“ (ohne Rauschreduzierung). */
 const BASIC_ONLY: TransferGroups = { ...NO_GROUPS, basic: true };
@@ -352,7 +353,7 @@ class Develop {
       };
       this.params = p;
       this.#paramsFor = id;
-      const json = JSON.stringify(p);
+      const json = canonicalJson(p);
       this.#setCommitted(json);
       this.#queue.saved = json;
       this.raw = info.raw;
@@ -469,7 +470,7 @@ class Develop {
   commit() {
     if (!this.ready) return;
     // Nur einmal serialisieren: Vergleich, Verlauf und Standard-Prüfung nutzen dieselbe Zeichenkette
-    const json = JSON.stringify($state.snapshot(this.params));
+    const json = canonicalJson($state.snapshot(this.params));
     if (json === this.#committedJson) return;
     this.#history.push(this.#committedJson);
     this.#setCommitted(json);
@@ -494,7 +495,7 @@ class Develop {
   }
 
   undo() {
-    const prev = this.#history.undo(JSON.stringify($state.snapshot(this.params)));
+    const prev = this.#history.undo(canonicalJson($state.snapshot(this.params)));
     if (!prev) return;
     const old = this.params;
     this.params = JSON.parse(prev) as DevelopParams;
@@ -505,7 +506,7 @@ class Develop {
   }
 
   redo() {
-    const next = this.#history.redo(JSON.stringify($state.snapshot(this.params)));
+    const next = this.#history.redo(canonicalJson($state.snapshot(this.params)));
     if (!next) return;
     const old = this.params;
     this.params = JSON.parse(next) as DevelopParams;
@@ -1161,9 +1162,8 @@ class Develop {
   }
 
   /** Vor dem Schließen des Fensters: offenen Zuschnitt übernehmen und alles
-   *  schreiben, auch einen bereits laufenden Speichervorgang abwarten. */
-  /** Vor dem Schließen des Fensters: `false`, wenn eine Bearbeitung nicht
-   *  gespeichert werden konnte */
+   *  schreiben, auch einen bereits laufenden Speichervorgang abwarten.
+   *  Liefert `false`, wenn eine Bearbeitung nicht gespeichert werden konnte. */
   async flushForClose(): Promise<boolean> {
     if (this.cropMode) this.applyCrop();
     await this.flush();
@@ -1178,7 +1178,7 @@ class Develop {
     if (id === null || !this.ready) return;
     // Eine Preset-Vorschau wird nie gespeichert
     const p = this.#hoverBase ?? ($state.snapshot(this.params) as DevelopParams);
-    const json = JSON.stringify(p);
+    const json = canonicalJson(p);
     try {
       if (!(await this.#queue.save(id, p, json))) return;
       const edited = json !== DEFAULT_JSON;
@@ -1358,11 +1358,11 @@ class Develop {
    *  beim Anlegen eines Presets. */
   changedGroups(p: DevelopParams): TransferGroups {
     const d = DEFAULT_PARAMS;
-    const differs = (keys: (keyof DevelopParams)[]) => keys.some((k) => JSON.stringify(p[k]) !== JSON.stringify(d[k]));
+    const differs = (keys: (keyof DevelopParams)[]) => keys.some((k) => !paramsEqual(p[k], d[k]));
     return {
       ...NO_GROUPS,
       whiteBalance: differs(["temperature", "tint", "kelvin"]),
-      light: differs(["exposure", "contrast", "highlights", "shadows", "whites", "blacks"]),
+      light: differs(["exposure", "highlightCompensation", "contrast", "highlights", "shadows", "whites", "blacks", "toneCurve"]),
       color: differs(["vibrance", "saturation", "monochrome"]),
       hsl: differs(["hsl"]),
       colorGrade: differs(["colorGrade"]),
@@ -1381,7 +1381,10 @@ class Develop {
     this.previewPreset(null);
     let params: DevelopParams;
     try {
-      params = this.ready && this.imageId === id ? clone($state.snapshot(this.params) as DevelopParams) : await api.developParams(id);
+      params =
+        this.ready && this.imageId === id
+          ? clone($state.snapshot(this.params) as DevelopParams)
+          : { ...clone(DEFAULT_PARAMS), ...(await api.developParams(id)) };
     } catch (e) {
       lib.notify(String(e), "error");
       return;
@@ -1495,7 +1498,7 @@ class Develop {
     // Inzwischen anderes Foto geöffnet: Stand nicht übernehmen
     if (this.imageId !== id || !this.ready) return;
     this.replace({ ...clone(DEFAULT_PARAMS), ...p });
-    this.#queue.saved = JSON.stringify(this.params);
+    this.#queue.saved = canonicalJson($state.snapshot(this.params));
   }
 
   async deleteSnapshot(edit: Edit) {

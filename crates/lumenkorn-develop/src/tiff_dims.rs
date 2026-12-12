@@ -57,7 +57,12 @@ pub fn frames(d: &[u8]) -> Vec<Frame> {
         let Some(n) = u16_at(ifd) else { continue };
         let (mut w, mut h, mut sub) = (None, None, 0);
         for i in 0..n.min(500) as usize {
-            let e = ifd + 2 + i * 12;
+            let Some(e) = ifd
+                .checked_add(2)
+                .and_then(|v| v.checked_add(i.checked_mul(12)?))
+            else {
+                break;
+            };
             match u16_at(e) {
                 Some(0x00FE) => sub = value(e).unwrap_or(0),
                 Some(0x0100) => w = value(e),
@@ -69,7 +74,10 @@ pub fn frames(d: &[u8]) -> Vec<Frame> {
                         queue.extend(u32_at(e + 8).map(|o| o as usize));
                     } else if let Some(list) = u32_at(e + 8) {
                         for k in 0..count.min(16) {
-                            queue.extend(u32_at(list as usize + 4 * k).map(|o| o as usize));
+                            let Some(pos) = (list as usize).checked_add(4 * k) else {
+                                break;
+                            };
+                            queue.extend(u32_at(pos).map(|o| o as usize));
                         }
                     }
                 }
@@ -84,7 +92,11 @@ pub fn frames(d: &[u8]) -> Vec<Frame> {
             });
         }
         // nächstes IFD in der Kette
-        if let Some(next) = u32_at(ifd + 2 + n as usize * 12) {
+        if let Some(next_pos) = ifd
+            .checked_add(2)
+            .and_then(|v| v.checked_add((n as usize).checked_mul(12)?))
+            && let Some(next) = u32_at(next_pos)
+        {
             queue.push(next as usize);
         }
     }
@@ -103,7 +115,12 @@ const MAX_COMPRESSION: u64 = 64;
 pub(crate) fn raw_size_plausible(d: &[u8]) -> bool {
     frames(d).iter().all(|f| {
         let (w, h) = (f.width as usize, f.height as usize);
-        let bytes = u64::from(f.width) * u64::from(f.height) * RAW_BYTES_PER_PIXEL;
+        let Some(bytes) = u64::from(f.width)
+            .checked_mul(u64::from(f.height))
+            .and_then(|p| p.checked_mul(RAW_BYTES_PER_PIXEL))
+        else {
+            return false;
+        };
         bytes / MAX_COMPRESSION <= d.len() as u64
             && crate::raster::dims_allowed(w, h, RAW_BYTES_PER_PIXEL)
     })
@@ -150,5 +167,6 @@ mod tests {
         assert!(raw_size_plausible(&tiff(6048, 4024, 3 << 20)));
         // Nicht-TIFF wird hier nicht beurteilt
         assert!(raw_size_plausible(b"FUJIFILMCCD-RAW"));
+        assert!(!raw_size_plausible(&tiff(u32::MAX, u32::MAX, 0)));
     }
 }

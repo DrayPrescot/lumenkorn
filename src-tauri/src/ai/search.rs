@@ -19,31 +19,24 @@ pub(super) fn with_index<T>(
 ) -> Result<T, Error> {
     *state.ai.index_used.locked() = std::time::Instant::now();
     {
-        let guard = state
-            .ai
-            .index
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = state.ai.index.read_locked();
         if let Some(idx) = guard.as_ref() {
             let r = f(idx);
             *state.ai.index_used.locked() = std::time::Instant::now();
             return Ok(r);
         }
     }
-    let mut guard = state
-        .ai
-        .index
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut guard = state.ai.index.write_locked();
     // Hat eine parallele Suche ihn inzwischen gebaut, nur noch benutzen
     let idx = match guard.take() {
         Some(idx) => idx,
         None => {
             // Rund 2 KB je Foto (bei 85 000 Fotos 170 MB): nicht unter der Katalogsperre
             let rows = crate::read_catalog(state, |c| c.embeddings(MODEL_KEY))?;
-            let mut idx = EmbeddingIndex::default();
+            let dim = rows.first().map_or(0, |(_, b)| b.len() / 4);
+            let mut idx = EmbeddingIndex::with_capacity(rows.len(), dim);
             for (id, bytes) in rows {
-                idx.upsert(id, &from_bytes(&bytes));
+                idx.upsert_le_bytes(id, &bytes);
             }
             idx
         }
@@ -71,11 +64,7 @@ pub(crate) fn release_index(state: &AppState, idle: std::time::Duration) -> bool
 /// Index verwerfen, er wird bei der nächsten Suche neu aufgebaut). Sonst
 /// belegten sie bis zum Neustart Speicher und Plätze unter den Treffern.
 pub(crate) fn forget_in_index(state: &AppState, ids: Option<&[i64]>) {
-    let mut index = state
-        .ai
-        .index
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut index = state.ai.index.write_locked();
     match (ids, index.as_mut()) {
         (Some(ids), Some(idx)) => ids.iter().for_each(|id| idx.remove(*id)),
         (None, _) => *index = None,
@@ -111,7 +100,7 @@ pub async fn semantic_search(
         sq.min_rating = min_rating;
         sq.exts = exts;
         sq.edited = edited;
-        let allowed: HashSet<i64> = state.catalog.locked().query_image_ids(&sq)?;
+        let allowed: HashSet<i64> = crate::read_catalog(state, |c| c.query_image_ids(&sq))?;
         // Kosinus-Werte von CLIP liegen eng beieinander; relativ zum besten
         // Treffer filtern ist robuster als eine feste Schwelle.
         let hits = with_index(state, |idx| {
@@ -139,11 +128,7 @@ pub(crate) fn embeddings_for(
     ids: &[i64],
 ) -> std::collections::HashMap<i64, Vec<f32>> {
     {
-        let guard = state
-            .ai
-            .index
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = state.ai.index.read_locked();
         if let Some(idx) = guard.as_ref() {
             return ids
                 .iter()
@@ -186,11 +171,10 @@ pub(crate) fn theme_scores(
     if ids.is_empty() || !enabled(state) || !models::status(&state.data_dir).model_ready {
         return Ok(None);
     }
-    let vectors: std::collections::HashMap<i64, Vec<f32>> = with_index(state, |idx| {
-        ids.iter()
-            .filter_map(|id| Some((*id, idx.get(*id)?.to_vec())))
-            .collect()
-    })?;
+    // Nicht den kompletten Katalog-Index (~200 MB) laden, wenn nur wenige Fotos
+    // (z. B. ein Ordner für ein Album) bewertet werden – liegt der Index schon
+    // im Speicher, bedient `embeddings_for` ihn direkt daraus.
+    let vectors = embeddings_for(state, ids);
     if vectors.is_empty() {
         return Ok(None);
     }

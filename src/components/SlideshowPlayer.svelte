@@ -10,7 +10,7 @@
   import { isTauri } from "../lib/api";
   import { clipGain, formatDuration, frameAt, slideAt, timeline } from "../lib/slideshow";
   import { slideshow } from "../lib/slideshow.svelte";
-  import { preloadFull } from "../lib/fullImages.svelte";
+  import { clearFull, preloadFull } from "../lib/fullImages.svelte";
 
   import { t } from "../lib/i18n";
   import SlideStage from "./SlideStage.svelte";
@@ -60,6 +60,8 @@
       if (!near || !url) {
         if (au) {
           au.pause();
+          au.src = "";
+          au.load();
           players.delete(i);
         }
         return;
@@ -144,6 +146,7 @@
 
   // --- Vollbild ------------------------------------------------------------------
   let wasFullscreen = true;
+  let destroyed = false;
   onMount(async () => {
     raf = requestAnimationFrame(tick);
     el?.focus();
@@ -151,7 +154,9 @@
     try {
       if (isTauri) {
         const w = getCurrentWindow();
-        wasFullscreen = await w.isFullscreen();
+        const already = await w.isFullscreen();
+        if (destroyed) return;
+        wasFullscreen = already;
         if (!wasFullscreen) await w.setFullscreen(true);
       } else if (!document.fullscreenElement) {
         wasFullscreen = false;
@@ -163,9 +168,15 @@
   });
 
   onDestroy(() => {
+    destroyed = true;
     cancelAnimationFrame(raf);
-    for (const au of players.values()) au.pause();
+    for (const au of players.values()) {
+      au.pause();
+      au.src = "";
+      au.load();
+    }
     players.clear();
+    clearFull();
     clearTimeout(hideTimer);
     if (wasFullscreen) return;
     if (isTauri) getCurrentWindow().setFullscreen(false).catch(() => {});

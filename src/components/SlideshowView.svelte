@@ -24,7 +24,7 @@
   function stored<T extends string>(key: string, valid: Record<string, unknown>, fallback: T): T {
     try {
       const v = localStorage.getItem(key);
-      return v && v in valid ? (v as T) : fallback;
+      return v && Object.hasOwn(valid, v) ? (v as T) : fallback;
     } catch {
       return fallback;
     }
@@ -90,8 +90,8 @@
   let last = 0;
   function tick(now: number) {
     raf = requestAnimationFrame(tick);
-    // Während des Abspielens im Vollbild ruht die Vorschau
-    if (slideshow.playing) {
+    // Während des Vollbilds, bei verstecktem Fenster oder leerer Diashow ruht die Vorschau
+    if (slideshow.playing || document.hidden || !a.slides.length) {
       last = 0;
       return;
     }
@@ -101,6 +101,12 @@
     const e0 = sel != null && mapBefore(i) ? e - 1 : e;
     const start = tl.starts[e0] ?? 0;
     const dur = a.slides[i] ? tl.starts[e] - start + durationOf(tl, e) : 1;
+    // Ohne Ken-Burns und ohne vorgeschaltete Karte steht das gewählte Foto still
+    if (sel != null && !s.kenBurns && !mapBefore(i)) {
+      last = 0;
+      if (previewTime !== start) previewTime = start;
+      return;
+    }
     const dt = last ? (now - last) / 1000 : 0;
     last = now;
     let next = previewTime + dt;

@@ -108,7 +108,9 @@ export const BUILTIN_FONTS: Record<string, { family: string; label: string }> = 
 
 /** CSS-Schriftfamilie zu einer Album-Schrift */
 export function fontFamily(font: AlbumFont): string {
-  return Object.hasOwn(BUILTIN_FONTS, font) ? BUILTIN_FONTS[font].family : `"${font.replace(/["\\]/g, "\\$&")}"`;
+  return Object.hasOwn(BUILTIN_FONTS, font)
+    ? BUILTIN_FONTS[font].family
+    : `"${font.replace(/[\r\n\0]/g, "").replace(/["\\]/g, "\\$&")}"`;
 }
 
 /** Name zum Anzeigen */
@@ -721,9 +723,21 @@ export interface PageLayout {
   texts: PlacedText[];
 }
 
-/** Bildfelder einer Seite (mm) mit Ausschnitt, Texten und Zahl der möglichen Anordnungen. */
-export function pageLayout(a: AlbumState, page: AlbumPage, byId: Map<number, AlbumCandidate>): PageLayout {
-  const { content, texts } = pageFrame(a.settings, page);
+/** Zwischengespeicherte Zellgeometrie einer Seite ohne Ausschnitt-Versatz (`offsets`)
+ *  und ohne freie Texte: Das teure Durchrechnen (~2000 Anordnungen) hängt davon
+ *  nicht ab und läuft beim Verschieben von Bildausschnitt oder freiem Text nicht neu. */
+export interface PageGeometry {
+  rects: { id: number; x: number; y: number; w: number; h: number }[];
+  variants: number;
+}
+
+/** Rechnet nur die Bildfelder (`rects`) für den gegebenen Inhaltsbereich `content`. */
+export function solvePageGeometry(
+  a: AlbumState,
+  page: AlbumPage,
+  byId: Map<number, AlbumCandidate>,
+  content: Rect,
+): PageGeometry {
   const all = layouts(
     page.ids,
     (id) => byId.get(id)?.aspect ?? 1.5,
@@ -731,16 +745,34 @@ export function pageLayout(a: AlbumState, page: AlbumPage, byId: Map<number, Alb
     a.settings,
     content,
   );
-  if (!all.length) return { cells: [], variants: 0, content, texts };
+  if (!all.length) return { rects: [], variants: 0 };
   const rects = all[page.variant % all.length];
   const fixed = page.slots?.length === page.ids.length ? page.slots : null;
-  const cells = page.ids.map((id, i) => {
-    const r = fixed ? fixed[i] : rects.get(id)!;
-    const c = byId.get(id);
-    const [ox, oy] = a.offsets[id] ?? focusPosition(c?.aspect ?? 1.5, r.w / r.h, c?.focus);
-    return { id, x: r.x, y: r.y, w: r.w, h: r.h, ox, oy };
+  return {
+    rects: page.ids.map((id, i) => {
+      const r = fixed ? fixed[i] : rects.get(id)!;
+      return { id, x: r.x, y: r.y, w: r.w, h: r.h };
+    }),
+    variants: all.length,
+  };
+}
+
+/** Bildfelder einer Seite (mm) mit Ausschnitt, Texten und Zahl der möglichen Anordnungen. */
+export function pageLayout(
+  a: AlbumState,
+  page: AlbumPage,
+  byId: Map<number, AlbumCandidate>,
+  cached?: PageGeometry,
+): PageLayout {
+  const { content, texts } = pageFrame(a.settings, page);
+  const geom = cached ?? solvePageGeometry(a, page, byId, content);
+  if (!geom.rects.length) return { cells: [], variants: geom.variants, content, texts };
+  const cells = geom.rects.map((r) => {
+    const c = byId.get(r.id);
+    const [ox, oy] = a.offsets[r.id] ?? focusPosition(c?.aspect ?? 1.5, r.w / r.h, c?.focus);
+    return { id: r.id, x: r.x, y: r.y, w: r.w, h: r.h, ox, oy };
   });
-  return { cells, variants: all.length, content, texts };
+  return { cells, variants: geom.variants, content, texts };
 }
 
 /** Effektive Auflösung eines Fotos im Feld (dpi), `null` wenn unbekannt. */
@@ -812,7 +844,9 @@ export function validAlbum(x: unknown): x is AlbumState {
     num(s.widthMm, 50, 600) &&
     num(s.heightMm, 50, 600) &&
     (s.style === "margins" || s.style === "borderless") &&
-    s.background in BACKGROUNDS &&
+    typeof s.background === "string" &&
+    Object.hasOwn(BACKGROUNDS, s.background) &&
+    (s.font === undefined || (typeof s.font === "string" && s.font.length <= 200)) &&
     Array.isArray(a.candidates) &&
     a.candidates.every((c) => id(c?.id) && num(c.aspect, 0.01, 100) && num(c.score) && num(c.event, 0) && num(c.group, 0)) &&
     Array.isArray(a.pages) &&

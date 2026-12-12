@@ -3,7 +3,7 @@
 //! klein, ohne C-Abhängigkeiten und damit problemlos auf Android.
 
 use crate::error::{Error, Result};
-use lumenkorn_develop::i18n::tr_s;
+use lumenkorn_develop::{LockExt, i18n::tr_s};
 use regex::Regex;
 use std::collections::HashMap;
 use std::path::Path;
@@ -117,7 +117,7 @@ impl ClipTokenizer {
     fn lock_cache(
         &self,
     ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Vec<String>>> {
-        self.cache.lock().unwrap_or_else(|e| e.into_inner())
+        self.cache.locked()
     }
 
     fn bpe(&self, token: &str) -> Vec<String> {

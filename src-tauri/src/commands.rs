@@ -92,45 +92,51 @@ pub fn list_roots(state: State<AppState>) -> CmdResult<Vec<Root>> {
     state.catalog.locked().roots()
 }
 
-#[tauri::command(async)]
-pub fn add_root(state: State<AppState>, path: String) -> CmdResult<Root> {
-    // Prüfen ohne Katalogsperre: Ein schlafendes Netzlaufwerk braucht Sekunden
-    let norm = Catalog::prepare_root(&PathBuf::from(path))?;
-    let root = state.catalog.locked().add_root_normalized(&norm)?;
-    if let Some(w) = state.watcher.locked().as_mut()
-        && let Err(e) = w.watch(Path::new(&root.path))
-    {
-        log::warn!("Kann {} nicht überwachen: {e}", root.path);
-    }
-    state.worker.submit(Job::Scan(root.id));
-    Ok(root)
+#[tauri::command]
+pub async fn add_root(app: tauri::AppHandle, path: String) -> CmdResult<Root> {
+    crate::blocking(app, move |state| {
+        // Prüfen ohne Katalogsperre: Ein schlafendes Netzlaufwerk braucht Sekunden
+        let norm = Catalog::prepare_root(&PathBuf::from(path))?;
+        let root = state.catalog.locked().add_root_normalized(&norm)?;
+        if let Some(w) = state.watcher.locked().as_mut()
+            && let Err(e) = w.watch(Path::new(&root.path))
+        {
+            log::warn!("Kann {} nicht überwachen: {e}", root.path);
+        }
+        state.worker.submit(Job::Scan(root.id));
+        Ok(root)
+    })
+    .await
 }
 
 /// Entfernt den Ordner nur aus dem Katalog – Dateien bleiben unangetastet.
-#[tauri::command(async)]
-pub fn remove_root(state: State<AppState>, id: i64) -> CmdResult<()> {
-    let root = state.catalog.locked().root(id)?;
-    // Gesicherte Originale: Ihre Ordner verlieren die Markierung, damit die
-    // Dateien beim erneuten Hinzufügen als Fotos erscheinen statt unsichtbar zu
-    // bleiben (der Katalogeintrag, der auf sie verweist, geht gleich verloren)
-    let original_dirs: std::collections::BTreeSet<PathBuf> = state
-        .catalog
-        .locked()
-        .saved_originals_of_root(id)?
-        .into_iter()
-        .filter_map(|s| Path::new(&s.backup).parent().map(Path::to_path_buf))
-        .collect();
-    // In Portionen, die Katalogsperre ist dazwischen frei: Ein Ordner mit
-    // Zehntausenden Fotos legt die Oberfläche sonst lange still
-    lumenkorn_core::catalog::Catalog::remove_root_chunked(&state.catalog, id)?;
-    crate::ai::forget_in_index(&state, None);
-    if let Some(w) = state.watcher.locked().as_mut() {
-        w.unwatch(Path::new(&root.path));
-    }
-    for d in &original_dirs {
-        lumenkorn_core::scanner::unmark_original_dir(d);
-    }
-    Ok(())
+#[tauri::command]
+pub async fn remove_root(app: tauri::AppHandle, id: i64) -> CmdResult<()> {
+    crate::blocking(app, move |state| {
+        let root = state.catalog.locked().root(id)?;
+        // Gesicherte Originale: Ihre Ordner verlieren die Markierung, damit die
+        // Dateien beim erneuten Hinzufügen als Fotos erscheinen statt unsichtbar zu
+        // bleiben (der Katalogeintrag, der auf sie verweist, geht gleich verloren)
+        let original_dirs: std::collections::BTreeSet<PathBuf> = state
+            .catalog
+            .locked()
+            .saved_originals_of_root(id)?
+            .into_iter()
+            .filter_map(|s| Path::new(&s.backup).parent().map(Path::to_path_buf))
+            .collect();
+        // In Portionen, die Katalogsperre ist dazwischen frei: Ein Ordner mit
+        // Zehntausenden Fotos legt die Oberfläche sonst lange still
+        lumenkorn_core::catalog::Catalog::remove_root_chunked(&state.catalog, id)?;
+        crate::ai::forget_in_index(state, None);
+        if let Some(w) = state.watcher.locked().as_mut() {
+            w.unwatch(Path::new(&root.path));
+        }
+        for d in &original_dirs {
+            lumenkorn_core::scanner::unmark_original_dir(d);
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -173,20 +179,29 @@ pub fn folder_tree(state: State<AppState>, root_id: i64) -> CmdResult<FolderNode
 
 // --- Bilder -----------------------------------------------------------------
 
-#[tauri::command(async)]
-pub fn query_images(state: State<AppState>, query: ImageQuery) -> CmdResult<Vec<ImageSummary>> {
-    state.catalog.locked().query_images(&query)
+#[tauri::command]
+pub async fn query_images(
+    app: tauri::AppHandle,
+    query: ImageQuery,
+) -> CmdResult<Vec<ImageSummary>> {
+    crate::blocking(app, move |state| {
+        state.catalog.locked().query_images(&query)
+    })
+    .await
 }
 
 /// Statistik der Fotos einer Ansicht (gleiche Filter wie die Liste)
-#[tauri::command(async)]
-pub fn photo_stats(
-    state: State<AppState>,
+#[tauri::command]
+pub async fn photo_stats(
+    app: tauri::AppHandle,
     query: ImageQuery,
 ) -> CmdResult<lumenkorn_core::stats::PhotoStats> {
-    // Viele volle Abfragen hintereinander: über eine eigene Leseverbindung, damit
-    // Raster und Bewertung nicht auf die Katalogsperre warten
-    crate::read_catalog(&state, |c| c.photo_stats(&query))
+    // Viele volle Abfragen hintereinander: über eine eigene Leseverbindung im
+    // Blocking-Pool, damit weder Katalogsperre noch Tokio-Worker blockieren
+    crate::blocking(app, move |state| {
+        crate::read_catalog(state, |c| c.photo_stats(&query))
+    })
+    .await
 }
 
 /// Vorhandene Dateitypen einer Ansicht (für den Dateityp-Filter)
@@ -203,18 +218,24 @@ pub fn image_detail(state: State<AppState>, id: i64) -> CmdResult<ImageDetail> {
     state.catalog.locked().image(id)
 }
 
-#[tauri::command(async)]
-pub fn set_rating(state: State<AppState>, ids: Vec<i64>, rating: i64) -> CmdResult<()> {
-    state.catalog.locked().set_rating(&ids, rating)?;
-    crate::cull_assist::note_decisions(&ids);
-    Ok(())
+#[tauri::command]
+pub async fn set_rating(app: tauri::AppHandle, ids: Vec<i64>, rating: i64) -> CmdResult<()> {
+    crate::blocking(app, move |state| {
+        state.catalog.locked().set_rating(&ids, rating)?;
+        crate::cull_assist::note_decisions(&ids);
+        Ok(())
+    })
+    .await
 }
 
-#[tauri::command(async)]
-pub fn set_flag(state: State<AppState>, ids: Vec<i64>, flag: i64) -> CmdResult<()> {
-    state.catalog.locked().set_flag(&ids, flag)?;
-    crate::cull_assist::note_decisions(&ids);
-    Ok(())
+#[tauri::command]
+pub async fn set_flag(app: tauri::AppHandle, ids: Vec<i64>, flag: i64) -> CmdResult<()> {
+    crate::blocking(app, move |state| {
+        state.catalog.locked().set_flag(&ids, flag)?;
+        crate::cull_assist::note_decisions(&ids);
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command(async)]

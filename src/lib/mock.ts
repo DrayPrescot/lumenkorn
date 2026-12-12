@@ -1,10 +1,10 @@
 // Mock-Backend für die Arbeit an der Oberfläche im normalen Browser.
 // Erzeugt eine Beispielbibliothek mit Platzhalterbildern.
 
-import { DEFAULT_PARAMS, NO_GROUPS, transferParams } from "./api";
+import { DEFAULT_PARAMS, NO_GROUPS, transferParams } from "./apiTypes";
 import { t } from "./i18n";
 import { photoAllowed } from "./album";
-import type { DevelopParams, Edit, Preset, FolderNode, ImageDetail, ImageMeta, ImageQuery, ImageSummary, ImageTag, MetaPatch, Project, Root } from "./api";
+import type { DevelopParams, Edit, Preset, FolderNode, ImageDetail, ImageMeta, ImageQuery, ImageSummary, ImageTag, MetaPatch, Project, Root } from "./apiTypes";
 
 // rating/flag gehören zur Bildliste (ImageSummary), nicht zu den Details
 type Img = ImageDetail & {
@@ -83,7 +83,6 @@ let nextId = 1;
 // Beispiel-Presets für die Browser-Vorschau
 const demoPreset = (id: number, name: string, p: Partial<DevelopParams>, g: Partial<typeof NO_GROUPS>): Preset =>
   ({ id, name, params: { ...structuredClone(DEFAULT_PARAMS), ...p }, groups: { ...NO_GROUPS, ...g }, createdAt: 0 });
-// Erst beim ersten Zugriff anlegen: api.ts und mock.ts importieren sich gegenseitig
 let presetStore: Preset[] | null = null;
 let mcpOn = false;
 const demoPresets = (): Preset[] => [

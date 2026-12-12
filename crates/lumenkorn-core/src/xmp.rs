@@ -313,9 +313,13 @@ fn escape(s: &str) -> String {
     out
 }
 
+/// Obergrenze für gleichzeitige `xmlns`-Bindungen im offenen Bereich (Schutz vor
+/// präparierten XMP-Dateien mit extrem vielen Namensräumen).
+const MAX_NS_BINDINGS: usize = 65_536;
+
 struct Scan {
     rdf: Option<Elem>,
-    descs: Vec<Elem>,
+    first_desc: Option<Elem>,
     /// Bereiche, die entfernt werden (eigene Eigenschaften in beiden Formen)
     removals: Vec<(usize, usize)>,
 }
@@ -323,15 +327,15 @@ struct Scan {
 fn scan(src: &str, names: &[PropName]) -> Result<Scan> {
     let ours = |ns: &str, local: &str| names.iter().any(|n| n.ns == ns && n.local == local);
     let mut reader = Reader::from_str(src);
-    // Kind, Länge von `scope` vor dem Element, Index in `descs`
-    let mut stack: Vec<(Kind, usize, usize)> = Vec::new();
+    // Kind, Länge von `scope` vor dem Element, ob es das erste `rdf:Description` ist
+    let mut stack: Vec<(Kind, usize, bool)> = Vec::new();
     // Namensräume aller offenen Elemente. Eine Liste, die mit den Elementen wächst
     // und schrumpft: Sie je Element neu aufzubauen, kostete bei präparierten Dateien
     // quadratisch viel Zeit (600 KB: Minuten).
     let mut scope: Vec<(String, String)> = Vec::new();
     let mut out = Scan {
         rdf: None,
-        descs: Vec::new(),
+        first_desc: None,
         removals: Vec::new(),
     };
     // Eigene Eigenschaft als Kindelement offen: (Tiefe, Beginn)
@@ -353,8 +357,14 @@ fn scan(src: &str, names: &[PropName]) -> Result<Scan> {
                 let scope_before = scope.len();
                 for a in &attrs {
                     if a.name == "xmlns" {
+                        if scope.len() >= MAX_NS_BINDINGS {
+                            return Err(xmp_err("namespaces"));
+                        }
                         scope.push((String::new(), a.value.clone()));
                     } else if let Some(p) = a.name.strip_prefix("xmlns:") {
+                        if scope.len() >= MAX_NS_BINDINGS {
+                            return Err(xmp_err("namespaces"));
+                        }
                         scope.push((p.to_string(), a.value.clone()));
                     }
                 }
@@ -388,6 +398,7 @@ fn scan(src: &str, names: &[PropName]) -> Result<Scan> {
                         open_prop = Some((stack.len() + 1, extend_back(src, before)));
                     }
                 }
+                let mut is_first_desc = false;
                 if kind == Kind::Desc {
                     for a in &attrs {
                         let (p, l) = split_qname(&a.name);
@@ -398,26 +409,32 @@ fn scan(src: &str, names: &[PropName]) -> Result<Scan> {
                             out.removals.push(a.span);
                         }
                     }
-                    out.descs.push(elem());
+                    // Nur die erste `rdf:Description` braucht ihren `scope`-Schnappschuss
+                    // (sonst wächst der Speicher mit #xmlns × #Descriptions quadratisch).
+                    if out.first_desc.is_none() {
+                        out.first_desc = Some(elem());
+                        is_first_desc = true;
+                    }
                 } else if kind == Kind::Rdf && out.rdf.is_none() {
                     out.rdf = Some(elem());
                 }
                 if !empty {
-                    let idx = if kind == Kind::Desc {
-                        out.descs.len() - 1
-                    } else {
-                        0
-                    };
-                    stack.push((kind, scope_before, idx));
+                    stack.push((kind, scope_before, is_first_desc));
                 } else {
                     scope.truncate(scope_before);
                 }
             }
             Event::End(_) => {
-                let (kind, scope_before, idx) = stack.pop().ok_or_else(|| xmp_err("end"))?;
+                let (kind, scope_before, is_first_desc) =
+                    stack.pop().ok_or_else(|| xmp_err("end"))?;
                 scope.truncate(scope_before);
                 match kind {
-                    Kind::Desc => out.descs[idx].close_start = before,
+                    Kind::Desc if is_first_desc => {
+                        if let Some(d) = out.first_desc.as_mut() {
+                            d.close_start = before;
+                        }
+                    }
+                    Kind::Desc => {}
                     Kind::Rdf => {
                         // Nur das erste rdf:RDF zählt (gleicher Beginn)
                         if let Some(r) = out.rdf.as_mut()
@@ -526,7 +543,7 @@ fn merge_plain(existing: Option<&str>, changes: &[XmpChange]) -> Result<String> 
     let names: Vec<PropName> = changes.iter().map(|c| c.name).collect();
     let sc = scan(src, &names)?;
     let rdf = sc.rdf.as_ref().ok_or_else(|| xmp_err("rdf:RDF"))?;
-    let target = sc.descs.first();
+    let target = sc.first_desc.as_ref();
     let scope = target.map_or(&rdf.scope, |d| &d.scope);
 
     let mut edits: Vec<(usize, usize, String)> = sc
@@ -904,5 +921,28 @@ mod tests {
         let err = update_sidecar(&photo, &[title("T")]).unwrap_err();
         assert!(matches!(err, Error::Xmp(_)));
         assert_eq!(std::fs::read_to_string(&side).unwrap(), "<broken><rdf:RDF>");
+    }
+
+    #[test]
+    fn many_descriptions_with_many_namespaces_stay_linear() {
+        let mut xmp = format!("<rdf:RDF xmlns:rdf=\"{NS_RDF}\"");
+        for i in 0..1000 {
+            xmp.push_str(&format!(" xmlns:n{i}=\"urn:test:{i}\""));
+        }
+        xmp.push('>');
+        for _ in 0..2000 {
+            xmp.push_str("<rdf:Description/>");
+        }
+        xmp.push_str("</rdf:RDF>");
+        let out = merge(Some(&xmp), &[title("OK")]).unwrap();
+        assert!(out.contains(">OK<"));
+
+        // Zu viele Namensräume werden abgewiesen
+        let mut too_many = format!("<rdf:RDF xmlns:rdf=\"{NS_RDF}\"");
+        for i in 0..=MAX_NS_BINDINGS {
+            too_many.push_str(&format!(" xmlns:n{i}=\"urn:test:{i}\""));
+        }
+        too_many.push_str("><rdf:Description/></rdf:RDF>");
+        assert!(merge(Some(&too_many), &[title("OK")]).is_err());
     }
 }

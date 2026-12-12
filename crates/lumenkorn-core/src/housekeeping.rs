@@ -255,7 +255,7 @@ pub fn fix_raw_dims(catalog: &std::sync::Mutex<Catalog>) -> Result<usize> {
     static TRIED: std::sync::Mutex<Option<std::collections::HashSet<i64>>> =
         std::sync::Mutex::new(None);
     let rows = catalog.locked().raw_dims_candidates()?;
-    let mut tried = TRIED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut tried = TRIED.locked();
     let tried = tried.get_or_insert_with(Default::default);
     let mut found = Vec::new();
     for (id, path, orientation) in rows {

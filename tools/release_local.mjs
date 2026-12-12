@@ -95,7 +95,8 @@ function askPassword(keyPath, message) {
   const args = ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", script, "-Version", version, "-KeyPath", keyPath, "-Message", message];
   // Kein windowsHide: Es gilt unter Windows auch für das erste Fenster des Prozesses,
   // das Passwortfenster bliebe unsichtbar und der Lauf hinge.
-  const res = spawnSync("powershell.exe", args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+  const ps = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const res = spawnSync(ps, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
   if (res.status === CANCELLED) fail("Signieren abgebrochen, nichts signiert.");
   if (res.status !== 0) fail(`Das Passwortfenster ließ sich nicht öffnen (Status ${res.status}).`);
   return JSON.parse(Buffer.from(res.stdout.trim(), "base64").toString("utf8"));

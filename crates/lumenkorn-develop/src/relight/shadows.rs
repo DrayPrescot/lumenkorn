@@ -16,6 +16,7 @@
 //! neu (~0,1 s für eine Karte mit 1024 px).
 
 use super::{FAR, GeoMap, oct_decode, point};
+use crate::LockExt;
 use crate::color::smoothstep;
 use rayon::prelude::*;
 use std::sync::{Arc, Mutex, Weak};
@@ -88,7 +89,7 @@ static CACHE: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 
 /// Verwirft alle zwischengespeicherten Schatten.
 pub(crate) fn release_cache() {
-    CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    CACHE.locked().clear();
 }
 
 /// Sichtbarkeit der Lampe bei `pl` (Kamerakoordinaten der Karte) mit Radius
@@ -108,7 +109,7 @@ pub(crate) fn visibility(
     ];
     let same = |e: &Entry| e.key == key && std::ptr::eq(e.map.as_ptr(), Arc::as_ptr(map));
     {
-        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = CACHE.locked();
         if let Some(pos) = c.iter().position(same) {
             let e = c.remove(pos);
             let f = e.field.clone();
@@ -126,7 +127,7 @@ pub(crate) fn visibility(
     } else {
         2 * crate::params::MAX_LIGHTS
     };
-    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut c = CACHE.locked();
     c.retain(|e| e.map.strong_count() > 0 && !same(e));
     c.insert(
         0,

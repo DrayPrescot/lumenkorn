@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Modal from "./Modal.svelte";
   import { t } from "../lib/i18n";
 
   let {
@@ -9,24 +10,11 @@
   }: { title: string; hint: string; onsubmit: (path: string) => void; oncancel: () => void } = $props();
 
   let value = $state("");
-
-  // Tasten nie an die Ansichten dahinter durchreichen, auch ohne Fokus im
-  // Dialog. Escape schließt nur diesen (obersten) Dialog: ein darunterliegender
-  // Export-Dialog ignoriert Tasten, solange dieser offen ist.
-  function onkeydown(e: KeyboardEvent) {
-    if (e.key === "F11") return; // Vollbild bleibt auch bei offenem Dialog erreichbar
-    e.stopPropagation();
-    if (e.key === "Escape") oncancel();
-  }
 </script>
 
-<svelte:window onkeydowncapture={onkeydown} />
-
-<div class="backdrop" role="presentation" onclick={oncancel}>
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
+<Modal onclose={oncancel} label={title}>
   <form
-    class="dialog"
-    onclick={(e) => e.stopPropagation()}
+    class="form"
     onsubmit={(e) => {
       e.preventDefault();
       if (value.trim()) onsubmit(value.trim());
@@ -41,24 +29,10 @@
       <button type="submit" class="btn primary" disabled={!value.trim()}>{t("Hinzufügen")}</button>
     </div>
   </form>
-</div>
+</Modal>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 60;
-    display: grid;
-    place-items: center;
-    background: rgb(0 0 0 / 0.5);
-    padding: 16px;
-  }
-  .dialog {
-    width: min(460px, 100%);
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-m);
-    padding: 18px;
+  .form {
     display: grid;
     gap: 10px;
   }

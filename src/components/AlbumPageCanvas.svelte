@@ -11,7 +11,7 @@
   let canvas = $state<HTMLCanvasElement>();
   let width = $state(0);
   let height = $state(0);
-  let map = $state<MapData | null>(null);
+  let map = $state.raw<MapData | null>(null);
   let fontsReady = $state(0);
 
   const a = $derived(album.state!);

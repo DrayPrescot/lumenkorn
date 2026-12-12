@@ -189,6 +189,7 @@ class SlideshowStore {
     this.#saveNow();
     this.selection = null;
     this.playing = null;
+    if (!this.exporting) this.#dropMusicUrls();
     lib.view = "grid";
   }
 
@@ -649,6 +650,7 @@ async function analyzeMusic(blob: Blob): Promise<BeatInfo> {
     const info = await new Promise<BeatInfo>((resolve, reject) => {
       worker.onmessage = (e: MessageEvent<BeatInfo>) => resolve(e.data);
       worker.onerror = (e) => reject(e.message);
+      worker.onmessageerror = () => reject("Worker message error");
       worker.postMessage({ samples, rate: audio.sampleRate }, [samples.buffer]);
     });
     // Gerundet speichern (Millisekunden, zwei Stellen Stärke)

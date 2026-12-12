@@ -33,15 +33,21 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.html_url }}
           DEPS: ${{ steps.meta.outputs.updated-dependencies-json }}
+          ECOSYSTEM: ${{ steps.meta.outputs.package-ecosystem }}
         run: |
           gh label create automerge --color 0e8a16 --description "Kleines Update – wird nach grüner CI übernommen" --force -R "$GITHUB_REPOSITORY"
           gh label create manual-review --color d93f0b --description "Größeres Update – bitte prüfen" --force -R "$GITHUB_REPOSITORY"
           echo "$DEPS" | jq -r '.[] | "\(.dependencyName): \(.prevVersion) → \(.newVersion) (\(.updateType))"'
-          safe=$(echo "$DEPS" | jq '
-            length > 0 and all(.[];
-              .updateType == "version-update:semver-patch"
-              or (.updateType == "version-update:semver-minor"
-                  and ((.prevVersion // "0") | ltrimstr("v") | split(".")[0] | tonumber? // 0) >= 1))')
+          # GitHub-Actions-Updates immer von Hand prüfen: sie laufen direkt in der CI mit Token-Zugriff.
+          if [ "$ECOSYSTEM" = "github-actions" ]; then
+            safe="false"
+          else
+            safe=$(echo "$DEPS" | jq '
+              length > 0 and all(.[];
+                .updateType == "version-update:semver-patch"
+                or (.updateType == "version-update:semver-minor"
+                    and ((.prevVersion // "0") | ltrimstr("v") | split(".")[0] | tonumber? // 0) >= 1))')
+          fi
           echo "klein: $safe"
           if [ "$safe" = "true" ]; then
             gh pr edit "$PR" --add-label automerge --remove-label manual-review

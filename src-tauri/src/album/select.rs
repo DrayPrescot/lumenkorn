@@ -739,30 +739,41 @@ pub(crate) fn pick(
         assigned += 1;
     }
     // Innerhalb des Ereignisses: Wertung minus Ähnlichkeit zu schon gewählten
-    // (auch zu den Pflichtfotos)
+    // (auch zu den Pflichtfotos). Höchstähnlichkeit je Kandidat wird inkrementell
+    // nachgeführt: O(K × M) statt O(K² × M).
     let mut chosen = must.clone();
     for (e, cands) in by_event.iter().enumerate() {
         let mut left = cands.clone();
-        let mut mine: Vec<usize> = must.iter().copied().filter(|&i| event[i] == e).collect();
+        let must_in_event: Vec<usize> = must.iter().copied().filter(|&i| event[i] == e).collect();
+        let mut max_sim: Vec<f32> = left
+            .iter()
+            .map(|&i| {
+                must_in_event
+                    .iter()
+                    .filter(|&&j| !different_people(&f[i], &f[j]))
+                    .map(|&j| similarity(&f[i], &f[j]))
+                    .fold(0f32, f32::max)
+            })
+            .collect();
         for _ in 0..quota[e] {
             let (k, _) = left
                 .iter()
                 .enumerate()
                 .map(|(k, &i)| {
-                    let sim = mine
-                        .iter()
-                        .filter(|&&j| !different_people(&f[i], &f[j]))
-                        .map(|&j| similarity(&f[i], &f[j]))
-                        .fold(0f32, f32::max);
                     // Unter ~0,5 gilt als verschieden, ab ~0,85 als fast gleich
-                    let penalty = ((sim - 0.5) / 0.35).clamp(0.0, 1.0) * 0.6;
+                    let penalty = ((max_sim[k] - 0.5) / 0.35).clamp(0.0, 1.0) * 0.6;
                     (k, scores[i] - penalty)
                 })
                 .max_by(|a, b| a.1.total_cmp(&b.1))
                 .expect("Quote ≤ Kandidaten");
-            let i = left.swap_remove(k);
-            mine.push(i);
-            chosen.push(i);
+            let picked = left.swap_remove(k);
+            max_sim.swap_remove(k);
+            chosen.push(picked);
+            for (idx, &i) in left.iter().enumerate() {
+                if !different_people(&f[i], &f[picked]) {
+                    max_sim[idx] = max_sim[idx].max(similarity(&f[i], &f[picked]));
+                }
+            }
         }
     }
     chosen.sort_unstable();

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import Modal from "./Modal.svelte";
   import { api, imageUrl, type ImageSummary, type RejectedSummary } from "../lib/api";
   import { dev } from "../lib/develop.svelte";
   import { lib } from "../lib/store.svelte";
@@ -36,12 +37,8 @@
   const mb = (b: number) =>
     b >= 1e9 ? `${fmt(b / 1e9, 1)} GB` : b >= 1e6 ? `${fmt(b / 1e6, 0)} MB` : `${fmt(Math.max(1, b / 1e3), 0)} KB`;
 
-  // Solange der Dialog offen ist, erreichen Tasten die Ansichten dahinter nicht
-  function onkeydown(e: KeyboardEvent) {
-    if (e.key === "F11") return; // Vollbild bleibt auch bei offenem Dialog erreichbar
-    e.stopPropagation();
-    if (e.key === "Escape" && !busy) onclose();
-    else if (e.key === "Enter" && !(e.target instanceof HTMLElement && e.target.closest("form"))) {
+  function onkey(e: KeyboardEvent) {
+    if (e.key === "Enter" && !(e.target instanceof HTMLElement && e.target.closest("form"))) {
       e.preventDefault();
       run();
     }
@@ -50,34 +47,32 @@
   async function run() {
     if (busy || !summary?.count) return;
     busy = true;
-    if (forOriginals) {
-      // Die Fotos selbst bleiben, also auch die Ansicht
-      await savedOriginals.delete(ids, toTrash);
-      busy = false;
+    try {
+      if (forOriginals) {
+        // Die Fotos selbst bleiben, also auch die Ansicht
+        await savedOriginals.delete(ids, toTrash);
+        onclose();
+        return;
+      }
+      // Offene Bearbeitung zuerst speichern und schließen
+      const wasDevelop = lib.mode === "develop";
+      if (wasDevelop) {
+        await dev.flush();
+        lib.mode = "library";
+        lib.view = "loupe";
+      }
+      await lib.deleteRejected(ids, toTrash);
+      if (wasDevelop && lib.focused) lib.mode = "develop"; // mit dem nächsten Foto weiter entwickeln
       onclose();
-      return;
+    } finally {
+      busy = false;
     }
-    // Offene Bearbeitung zuerst speichern und schließen
-    const wasDevelop = lib.mode === "develop";
-    if (wasDevelop) {
-      await dev.flush();
-      lib.mode = "library";
-      lib.view = "loupe";
-    }
-    await lib.deleteRejected(ids, toTrash);
-    if (wasDevelop && lib.focused) lib.mode = "develop"; // mit dem nächsten Foto weiter entwickeln
-    busy = false;
-    onclose();
   }
 </script>
 
-<svelte:window onkeydowncapture={onkeydown} />
-
-<div class="backdrop" role="presentation" onclick={() => !busy && onclose()}>
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
+<Modal {onclose} {busy} width="560px" {onkey}>
   <form
-    class="dialog"
-    onclick={(e) => e.stopPropagation()}
+    class="form"
     onsubmit={(e) => { e.preventDefault(); run(); }}
   >
     <h3>
@@ -138,26 +133,10 @@
       </button>
     </div>
   </form>
-</div>
+</Modal>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 60;
-    display: grid;
-    place-items: center;
-    background: rgb(0 0 0 / 0.5);
-    padding: 16px;
-  }
-  .dialog {
-    width: min(560px, 100%);
-    max-height: calc(100vh - 32px);
-    overflow: auto;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-m);
-    padding: 18px;
+  .form {
     display: grid;
     gap: 14px;
   }

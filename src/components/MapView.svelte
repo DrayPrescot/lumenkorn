@@ -250,7 +250,14 @@
     const raw = e.dataTransfer?.getData(PHOTOS);
     if (!raw || !map) return;
     e.preventDefault();
-    const ids = JSON.parse(raw) as number[];
+    let ids: number[];
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed) || !parsed.every((n): n is number => Number.isInteger(n))) return;
+      ids = parsed;
+    } catch {
+      return;
+    }
     const r = el.getBoundingClientRect();
     const ll = map.containerPointToLatLng([e.clientX - r.left, e.clientY - r.top]);
     void lib.setLocation(ids, ll.lat, wrapLon(ll.lng));

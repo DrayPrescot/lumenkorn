@@ -259,6 +259,7 @@ pub(super) fn animal_backfill(app: &AppHandle, state: &AppState) -> Result<bool,
     let bios = bioclip_embeddings(state, Some(&bio), &animals, &images, &clips);
     let mut names = lumenkorn_ai::animals::all_names();
     names.extend(bio.taxa.names());
+    let name_set: std::collections::HashSet<&str> = names.iter().copied().collect();
     let items: Vec<(i64, Vec<(String, f64)>)> = ok
         .iter()
         .zip(clips.iter().zip(&bios))
@@ -269,7 +270,7 @@ pub(super) fn animal_backfill(app: &AppHandle, state: &AppState) -> Result<bool,
                 .tagger
                 .tag(e)
                 .into_iter()
-                .filter(|t| names.contains(&t.tag.as_str()))
+                .filter(|t| name_set.contains(t.tag.as_str()))
                 .collect();
             found.extend(animals.tag(e, b.as_deref().map(|b| (b, &bio.taxa))));
             (*id, merge_tags(found))
@@ -327,8 +328,8 @@ pub fn run_batch(app: &AppHandle) -> Result<bool, Error> {
     let mut images = Vec::new();
     let mut ok_ids = Vec::new();
     let jobs: Vec<_> = {
-        let cat = state.catalog.locked();
-        ids.iter().map(|id| cat.thumb_job(*id)).collect()
+        let mut map = state.catalog.locked().thumb_jobs(&ids)?;
+        ids.iter().map(|id| map.remove(id)).collect()
     };
     let decoded: Vec<Option<image::DynamicImage>> = {
         use rayon::prelude::*;
@@ -338,8 +339,8 @@ pub fn run_batch(app: &AppHandle) -> Result<bool, Error> {
                     state
                         .cache
                         .get_or_render(&state.catalog, Variant::Thumb, &j)
+                        .ok()
                 })
-                .ok()
                 .and_then(|bytes| image::load_from_memory(&bytes).ok())
             })
             .collect()
@@ -414,13 +415,7 @@ pub fn run_batch(app: &AppHandle) -> Result<bool, Error> {
             .catalog
             .locked()
             .save_ai_result(*id, MODEL_KEY, &to_bytes(emb), &tags)?;
-        if let Some(idx) = state
-            .ai
-            .index
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_mut()
-        {
+        if let Some(idx) = state.ai.index.write_locked().as_mut() {
             idx.upsert(*id, emb);
         }
     }

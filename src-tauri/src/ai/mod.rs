@@ -14,10 +14,10 @@ use lumenkorn_ai::models::{self, Component, Status};
 use lumenkorn_ai::parts;
 use lumenkorn_ai::segment::{self, Sam, SamEmbedding, SkyModel, SubjectModel};
 use lumenkorn_ai::{Clip, EmbeddingIndex, TagSuggestion, Tagger, runtime, vocab};
-use lumenkorn_core::LockExt;
 use lumenkorn_core::maskstore::MaskFiles;
 use lumenkorn_core::thumbs::Variant;
 use lumenkorn_core::{Error, ImageQuery, ImageSummary, Scope};
+use lumenkorn_core::{LockExt, RwLockExt};
 use lumenkorn_develop::i18n::tr_s;
 use lumenkorn_develop::{DevelopParams, PromptPoint, Source, tr};
 use serde::{Deserialize, Serialize};
@@ -539,7 +539,7 @@ fn ensure_loaded(state: &AppState) -> Result<Loaded, Error> {
     if let Some(l) = ai.loaded.locked().clone() {
         return Ok(l);
     }
-    let _loading = ai.loading.lock().unwrap_or_else(|e| e.into_inner());
+    let _loading = ai.loading.locked();
     // Inzwischen von einem anderen Aufrufer geladen
     if let Some(l) = ai.loaded.locked().clone() {
         return Ok(l);

@@ -224,10 +224,13 @@ pub fn sweep_data(state: &AppState) -> Result<(Swept, bool), lumenkorn_core::Err
 /// `free` große Bereiche sonst oft für später; Windows gibt sie selbst zurück.
 pub(crate) fn trim_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    unsafe {
+    {
         unsafe extern "C" {
             fn malloc_trim(pad: usize) -> i32;
         }
-        malloc_trim(0);
+        // SAFETY: glibc `malloc_trim(0)` ist threadsicher und übernimmt keine Zeiger.
+        unsafe {
+            malloc_trim(0);
+        }
     }
 }

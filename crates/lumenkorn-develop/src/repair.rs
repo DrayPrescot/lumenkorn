@@ -14,6 +14,7 @@
 //! je Teil: x u32 | y u32 | w u32 | h u32 | w·h·3 × f16 (RGB) | w·h × u8 (Deckkraft)
 //! ```
 
+use crate::LockExt;
 use crate::error::{Error, Result};
 use crate::i18n::tr_s;
 use crate::image_f32::ImageF32;
@@ -249,7 +250,7 @@ impl RepairFiles {
 
     /// Zwischenspeicher leeren (Dateien bleiben).
     pub fn clear_cache(&self) {
-        self.cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.cache.locked().clear();
     }
 
     pub fn path(&self, id: &str) -> Option<PathBuf> {
@@ -266,7 +267,7 @@ impl RepairFiles {
         std::fs::create_dir_all(&self.dir)?;
         patch.write(&path)?;
         let p = Arc::new(patch);
-        let mut c = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = self.cache.locked();
         c.retain(|(k, _)| k != id);
         c.insert(0, (id.to_string(), p.clone()));
         c.truncate(8);
@@ -277,13 +278,13 @@ impl RepairFiles {
 impl RepairSource for RepairFiles {
     fn get(&self, id: &str) -> Option<Arc<Patch>> {
         {
-            let c = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            let c = self.cache.locked();
             if let Some((_, p)) = c.iter().find(|(k, _)| k == id) {
                 return Some(p.clone());
             }
         }
         let p = Arc::new(Patch::read(&self.path(id)?).ok()?);
-        let mut c = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = self.cache.locked();
         c.insert(0, (id.to_string(), p.clone()));
         c.truncate(8);
         Some(p)

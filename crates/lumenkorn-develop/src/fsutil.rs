@@ -54,6 +54,23 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_atomic_with(path, |tmp| std::fs::write(tmp, bytes))
 }
 
+/// Wie [`write_atomic`], aber unter Unix von Anfang an nur für den Eigentümer
+/// lesbar (`0600`), ohne kurzes Fenster mit Standard-umask vor `chmod`.
+pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_atomic_with(path, |tmp| {
+        use std::io::Write;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(tmp)?;
+        f.write_all(bytes)
+    })
+}
+
 /// Wie [`write_atomic`], aber ohne auf die Platte zu warten: für Zwischenspeicher
 /// (Vorschauen, Kartenkacheln), die in großer Zahl entstehen und sich neu erzeugen
 /// lassen.
@@ -89,10 +106,26 @@ pub fn load_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
                 path.display(),
                 Path::new(&bad).display()
             );
-            let _ = std::fs::copy(path, &bad);
+            let _ = copy_preserving_privacy(path, Path::new(&bad));
             T::default()
         }
     }
+}
+
+/// Kopiert `src` nach `dst`; war `src` unter Unix nur für den Eigentümer
+/// lesbar, gilt das für `dst` von Beginn an.
+fn copy_preserving_privacy(src: &Path, dst: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(m) = std::fs::metadata(src)
+            && m.permissions().mode() & 0o077 == 0
+        {
+            let bytes = std::fs::read(src)?;
+            return write_atomic_private(dst, &bytes);
+        }
+    }
+    std::fs::copy(src, dst).map(|_| ())
 }
 
 /// Als lesbares JSON speichern (atomar); legt den Ordner bei Bedarf an.
@@ -102,6 +135,16 @@ pub fn save_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> io::Result<()
         std::fs::create_dir_all(dir)?;
     }
     write_atomic(path, json.as_bytes())
+}
+
+/// Wie [`save_json`], aber für Geheimnisse (z. B. `mcp.json`): unter Unix ab
+/// dem Anlegen `0600`.
+pub fn save_json_private<T: Serialize + ?Sized>(path: &Path, value: &T) -> io::Result<()> {
+    let json = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    write_atomic_private(path, json.as_bytes())
 }
 
 /// Sekunden seit 1970 (UTC)

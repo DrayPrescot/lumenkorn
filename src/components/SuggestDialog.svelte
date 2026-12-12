@@ -93,7 +93,7 @@
 
 <div class="backdrop" role="presentation" onclick={() => !busy && onclose()}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-  <div bind:this={dialog} class="dialog" role="dialog" aria-labelledby="suggest-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+  <div bind:this={dialog} class="dialog" role="dialog" aria-modal="true" aria-labelledby="suggest-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <header>
       <h3 id="suggest-title"><Icon name="pin" size={15} /> {t("Orte vorschlagen")}</h3>
       <button class="icon-btn" aria-label={t("Schließen")} onclick={onclose} disabled={!!busy}><Icon name="close" size={14} /></button>

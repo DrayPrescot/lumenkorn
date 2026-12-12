@@ -4,12 +4,13 @@
 //! Fehlermeldungen verloren. Rust-Paniken landen mit Rückverfolgung ebenfalls
 //! im Protokoll.
 
+use lumenkorn_core::LockExt;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-static FILE: OnceLock<Mutex<File>> = OnceLock::new();
+static FILE: OnceLock<Mutex<(Option<File>, u64)>> = OnceLock::new();
 static PATH: OnceLock<PathBuf> = OnceLock::new();
 const MAX_SIZE: u64 = 5 << 20;
 
@@ -17,21 +18,50 @@ pub fn path() -> Option<&'static Path> {
     PATH.get().map(PathBuf::as_path)
 }
 
+fn open_log_file(path: &Path) -> std::io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
 struct Tee;
 
 impl Write for Tee {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let _ = std::io::stderr().write_all(buf);
-        if let Some(f) = FILE.get() {
-            let mut f = f.lock().unwrap_or_else(|e| e.into_inner());
-            let _ = f.write_all(buf);
+        if let Some(slot) = FILE.get() {
+            let mut guard = slot.locked();
+            if guard.1.saturating_add(buf.len() as u64) > MAX_SIZE
+                && let Some(p) = PATH.get()
+            {
+                if let Some(mut old) = guard.0.take() {
+                    let _ = old.flush();
+                }
+                let backup = p.with_file_name("lumenkorn.log.1");
+                let _ = std::fs::remove_file(&backup);
+                let _ = std::fs::rename(p, &backup);
+                guard.0 = open_log_file(p).ok();
+                guard.1 = 0;
+            }
+            if let Some(f) = guard.0.as_mut()
+                && f.write_all(buf).is_ok()
+            {
+                guard.1 = guard.1.saturating_add(buf.len() as u64);
+            }
         }
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        if let Some(f) = FILE.get() {
-            let _ = f.lock().unwrap_or_else(|e| e.into_inner()).flush();
+        if let Some(slot) = FILE.get()
+            && let Some(f) = slot.locked().0.as_mut()
+        {
+            let _ = f.flush();
         }
         Ok(())
     }
@@ -68,9 +98,10 @@ pub fn open(data_dir: &Path) {
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_SIZE) {
         let _ = std::fs::rename(&path, data_dir.join("lumenkorn.log.1"));
     }
-    match OpenOptions::new().create(true).append(true).open(&path) {
+    match open_log_file(&path) {
         Ok(f) => {
-            let _ = FILE.set(Mutex::new(f));
+            let size = f.metadata().map(|m| m.len()).unwrap_or(0);
+            let _ = FILE.set(Mutex::new((Some(f), size)));
             let _ = PATH.set(path);
             log::info!(
                 "Lumenkorn {} startet ({} {})",

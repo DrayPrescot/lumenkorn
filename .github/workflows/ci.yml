@@ -138,11 +138,11 @@ jobs:
     needs: [frontend, rust]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
+    # Keine Schreibrechte im Build-Job: Build-Skripte der Abhängigkeiten teilen
+    # sonst Runner, Workspace und $GITHUB_PATH mit dem Schreib-Token.
     permissions:
-      contents: write
+      contents: read
     steps:
-      # Die Build-Skripte der Abhängigkeiten sollen das Schreibrecht nicht erben;
-      # nur der Schritt, der veröffentlicht, bekommt das Token.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -160,33 +160,51 @@ jobs:
         run: npm run tauri build -- --bundles msi
 
       # One installer per language (German and English, see bundle.windows.wix.language)
-      - name: Collect MSI
-        id: msi
+      - name: Check MSI
         shell: bash
         run: |
           ls target/release/bundle/msi/*.msi
           test -n "$(ls target/release/bundle/msi/*.msi)"
-          echo "names=$(cd target/release/bundle/msi && ls *.msi | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lumenkorn-msi-${{ github.sha }}
           path: target/release/bundle/msi/*.msi
+          if-no-files-found: error
           retention-days: 30
+
+  # Eigener Job ohne Checkout und Build: nur hier liegt das Schreibrecht zum
+  # Veröffentlichen der „nightly“-Vorabversion.
+  publish-nightly:
+    name: Publish nightly pre-release
+    needs: [msi]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: lumenkorn-msi-${{ github.sha }}
+          path: msi
 
       - name: Publish as "nightly" pre-release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          shopt -s nullglob
+          files=(msi/*.msi)
+          test "${#files[@]}" -gt 0
+          names="$(cd msi && ls *.msi | tr '\n' ' ' | sed 's/ $//')"
           gh release delete nightly --yes --cleanup-tag || true
-          gh release create nightly target/release/bundle/msi/*.msi \
+          gh release create nightly "${files[@]}" \
             --target "$GITHUB_SHA" --prerelease \
             --title "Lumenkorn – aktueller Stand (main)" \
             --notes "Automatisch gebaut aus ${GITHUB_SHA::7} am $(date -u '+%Y-%m-%d %H:%M') UTC.
 
           Installer für Windows (Deutsch \`de-DE\`, English \`en-US\` – nur die Sprache des Installationsprogramms; die App
-          folgt der Systemsprache und lässt sich unten links umstellen): ${{ steps.msi.outputs.names }}. Ein neuer Stand lässt sich einfach über
+          folgt der Systemsprache und lässt sich unten links umstellen): ${names}. Ein neuer Stand lässt sich einfach über
           den alten installieren; Katalog und Bearbeitungen bleiben erhalten.
 
           Nicht signiert: Windows SmartScreen fragt beim ersten Start nach (\"Weitere Informationen\" → \"Trotzdem ausführen\")."

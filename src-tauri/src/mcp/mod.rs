@@ -77,18 +77,10 @@ fn load(data_dir: &Path) -> McpConfig {
 }
 
 fn save(data_dir: &Path, c: &McpConfig) {
-    if let Err(e) = lumenkorn_develop::fsutil::save_json(&config_path(data_dir), c) {
+    // Enthält den Schlüssel: unter Unix schon beim Anlegen `0600` (kein
+    // TOCTOU-Fenster). Unter Windows schützt das Benutzerprofil (%APPDATA%).
+    if let Err(e) = lumenkorn_develop::fsutil::save_json_private(&config_path(data_dir), c) {
         log::warn!("MCP-Einstellungen nicht gespeichert: {e}");
-    }
-    // Enthält den Schlüssel: Andere Benutzer des Rechners sollen ihn nicht lesen.
-    // Unter Windows schützt das Benutzerprofil (%APPDATA%) die Datei schon.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let only_owner = std::fs::Permissions::from_mode(0o600);
-        if let Err(e) = std::fs::set_permissions(config_path(data_dir), only_owner) {
-            log::warn!("Rechte von {FILE} nicht gesetzt: {e}");
-        }
     }
 }
 
@@ -170,6 +162,28 @@ fn stop(app: &AppHandle) {
     cfg.enabled = false;
     cfg.port = 0;
     save(&state.data_dir, &cfg);
+}
+
+/// Beim Beenden der App: Server anhalten und Port aus `mcp.json` löschen
+/// (`enabled` und Schlüssel bleiben erhalten), damit ein fremder lokaler Prozess
+/// nach dem Beenden nicht den alten Port übernehmen und den Schlüssel abgreifen kann.
+pub fn on_exit(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let was_running = if let Some(s) = state.mcp.server.locked().take() {
+        s.unblock();
+        true
+    } else {
+        false
+    };
+    if was_running {
+        let mut cfg = load(&state.data_dir);
+        if cfg.port != 0 {
+            cfg.port = 0;
+            save(&state.data_dir, &cfg);
+        }
+    }
 }
 
 #[tauri::command]

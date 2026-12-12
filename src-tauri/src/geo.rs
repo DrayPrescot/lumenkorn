@@ -109,7 +109,7 @@ const PAUSE_ERROR: Duration = Duration::from_secs(10 * 60);
 const PAUSE_BLOCKED: Duration = Duration::from_secs(60 * 60);
 
 fn nominatim_paused() -> bool {
-    let p = NOMINATIM_PAUSE.lock().unwrap_or_else(|e| e.into_inner());
+    let p = NOMINATIM_PAUSE.locked();
     p.is_some_and(|t| Instant::now() < t)
 }
 
@@ -117,7 +117,7 @@ fn nominatim_paused() -> bool {
 fn pause_nominatim(e: &ureq::Error) {
     let blocked = matches!(e, ureq::Error::StatusCode(429 | 403));
     let wait = if blocked { PAUSE_BLOCKED } else { PAUSE_ERROR };
-    let mut p = NOMINATIM_PAUSE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut p = NOMINATIM_PAUSE.locked();
     if !p.is_some_and(|t| Instant::now() < t) {
         log::warn!(
             "Ortsnamen: OpenStreetMap antwortet nicht ({e}), Pause für {} Minuten",
@@ -156,7 +156,7 @@ fn nominatim(path: &str, query: &[(&str, &str)]) -> CmdResult<serde_json::Value>
         return Err(disabled_err());
     }
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = LAST.locked();
     if let Some(t) = *last {
         let wait = NOMINATIM_GAP.saturating_sub(t.elapsed());
         if !wait.is_zero() {
@@ -272,19 +272,23 @@ fn parse_hit(v: &serde_json::Value) -> Option<PlaceHit> {
 }
 
 /// Ortssuche („München“, „Eiffelturm“) – erst auf Enter, nicht beim Tippen
-#[tauri::command(async)]
-pub fn geo_search(query: String) -> CmdResult<Vec<PlaceHit>> {
-    let q = query.trim();
-    if q.is_empty() {
-        return Ok(Vec::new());
-    }
-    let v = nominatim(
-        "search",
-        &[("q", q), ("addressdetails", "1"), ("limit", "8")],
-    )?;
-    Ok(v.as_array()
-        .map(|a| a.iter().filter_map(parse_hit).collect())
-        .unwrap_or_default())
+#[tauri::command]
+pub async fn geo_search(query: String) -> CmdResult<Vec<PlaceHit>> {
+    tauri::async_runtime::spawn_blocking(move || -> CmdResult<Vec<PlaceHit>> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let v = nominatim(
+            "search",
+            &[("q", q), ("addressdetails", "1"), ("limit", "8")],
+        )?;
+        Ok(v.as_array()
+            .map(|a| a.iter().filter_map(parse_hit).collect())
+            .unwrap_or_default())
+    })
+    .await
+    .map_err(|e| Error::Invalid(e.to_string()))?
 }
 
 /// Umrissfläche eines Ortes (GeoJSON Polygon/MultiPolygon): Liste von
@@ -701,8 +705,7 @@ pub fn tile(state: &AppState, z: u32, x: u32, y: u32) -> Option<Vec<u8>> {
         }
         Err(e) => {
             log::debug!("Kachel {z}/{x}/{y}: {e}");
-            *TILE_OFFLINE.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some(Instant::now() + TILE_PAUSE);
+            *TILE_OFFLINE.locked() = Some(Instant::now() + TILE_PAUSE);
             std::fs::read(&path).ok()
         }
     }
@@ -780,7 +783,7 @@ static TILE_OFFLINE: Mutex<Option<Instant>> = Mutex::new(None);
 const TILE_PAUSE: Duration = Duration::from_secs(60);
 
 fn tile_offline() -> bool {
-    let p = TILE_OFFLINE.lock().unwrap_or_else(|e| e.into_inner());
+    let p = TILE_OFFLINE.locked();
     p.is_some_and(|t| Instant::now() < t)
 }
 

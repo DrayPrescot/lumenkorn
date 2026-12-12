@@ -3,6 +3,7 @@
   // Pinsel malen, Objekte anklicken. Formen leben in Koordinaten des aufrechten
   // Originals; hier wird zwischen Original und Anzeige (gedreht, gespiegelt,
   // zugeschnitten) umgerechnet.
+  import { onDestroy } from "svelte";
   import { oklabToCss, type MaskShape, type Stroke } from "../lib/api";
   import { dev } from "../lib/develop.svelte";
   import { t } from "../lib/i18n";
@@ -75,6 +76,7 @@
     if (drag?.kind !== "paint") return;
     if (drag.stroke.points.length !== drag.pts.length) drag.stroke.points = drag.pts.slice();
   }
+  onDestroy(() => clearTimeout(paintTimer));
   let cursor = $state<[number, number] | null>(null);
 
   const layer = $derived(dev.layer);
@@ -136,8 +138,9 @@
   }
 
   function onmove(e: PointerEvent) {
+    if (!drag && dev.tool !== "brush") return;
     const [px, py] = local(e);
-    cursor = [px, py];
+    if (dev.tool === "brush") cursor = [px, py];
     if (!drag || !layer) return;
     const [sx, sy] = toSource(px, py);
     const s = drag.kind !== "paint" ? shapeAt(drag.index) : null;

@@ -17,6 +17,7 @@
 use crate::AppState;
 use lumenkorn_core::LockExt;
 use lumenkorn_core::thumbs::{self, Variant};
+use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::http::{Request, Response, StatusCode, header};
@@ -83,7 +84,7 @@ const QUEUE_MAX: usize = 600;
 /// Kleiner Thread-Pool mit LIFO-Warteschlange.
 struct Pool {
     threads: fn() -> usize,
-    queue: Mutex<Vec<Task>>,
+    queue: Mutex<VecDeque<Task>>,
     ready: Condvar,
     started: std::sync::Once,
 }
@@ -92,7 +93,7 @@ impl Pool {
     const fn new(threads: fn() -> usize) -> Self {
         Self {
             threads,
-            queue: Mutex::new(Vec::new()),
+            queue: Mutex::new(VecDeque::new()),
             ready: Condvar::new(),
             started: std::sync::Once::new(),
         }
@@ -107,9 +108,9 @@ impl Pool {
             }
         });
         let dropped = {
-            let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-            q.push(task);
-            (q.len() > QUEUE_MAX).then(|| q.remove(0))
+            let mut q = self.queue.locked();
+            q.push_back(task);
+            (q.len() > QUEUE_MAX).then(|| q.pop_front()).flatten()
         };
         self.ready.notify_one();
         if let Some(old) = dropped {
@@ -121,9 +122,9 @@ impl Pool {
     fn work(&'static self) {
         loop {
             let task = {
-                let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+                let mut q = self.queue.locked();
                 loop {
-                    if let Some(t) = q.pop() {
+                    if let Some(t) = q.pop_back() {
                         break t;
                     }
                     q = self.ready.wait(q).unwrap_or_else(|e| e.into_inner());
@@ -182,7 +183,7 @@ const FULL_ENTRIES: usize = 6;
 /// Gibt den Vollbild-Cache (bis 6 × ~10–100 MB) frei, wenn er `idle` lang
 /// nicht benutzt wurde. `true`, wenn etwas freigegeben wurde.
 pub fn release_full(idle: Duration) -> bool {
-    let mut c = FULL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut c = FULL.locked();
     if c.0.is_empty() || c.1.is_some_and(|t| t.elapsed() < idle) {
         return false;
     }
@@ -199,14 +200,16 @@ fn serve_full(state: &AppState, id: i64) -> Response<Vec<u8>> {
         .ok()
         .and_then(|m| Some((m.len(), m.modified().ok()?)));
     let key = (id, stamp);
-    {
-        let mut c = FULL.lock().unwrap_or_else(|e| e.into_inner());
+    let cached = {
+        let mut c = FULL.locked();
         c.1 = Some(Instant::now());
-        if let Some((_, _, bytes)) = c.0.iter().find(|(k, e, _)| *k == key && *e == job.edit) {
-            // Eine Kopie je Antwort ist nötig: Tauri will den Inhalt besitzen
-            // ('static), der Cache behält seinen.
-            return jpeg(bytes.to_vec());
-        }
+        c.0.iter()
+            .find(|(k, e, _)| *k == key && *e == job.edit)
+            .map(|(_, _, bytes)| bytes.clone())
+    };
+    if let Some(bytes) = cached {
+        // Kopie außerhalb der `FULL`-Sperre (kann bei 60-MP-Fotos 50–100 MB sein)
+        return jpeg(bytes.to_vec());
     }
     // Unbearbeitetes JPEG: die Datei selbst (aus dem Seiten-Cache des
     // Systems) – nicht zusätzlich im Speicher halten.
@@ -215,19 +218,23 @@ fn serve_full(state: &AppState, id: i64) -> Response<Vec<u8>> {
     match state.cache.render_full(&job) {
         Ok(bytes) => {
             log::info!("Volle Auflösung für Bild {id} in {:.2?}", t.elapsed());
-            let mut c = FULL.lock().unwrap_or_else(|e| e.into_inner());
-            c.0.retain(|(k, _, _)| k.0 != id);
             if !cache {
+                let mut c = FULL.locked();
+                c.0.retain(|(k, _, _)| k.0 != id);
                 return jpeg(bytes);
             }
-            // Für Cache und Antwort je ein Puffer – Kopie unvermeidbar (s. o.)
+            // Für Cache und Antwort je ein Puffer – Kopie außerhalb der Sperre
             let bytes = Arc::new(bytes);
-            c.0.insert(0, (key, job.edit.clone(), bytes.clone()));
-            c.0.truncate(if lumenkorn_develop::low_memory() {
-                2
-            } else {
-                FULL_ENTRIES
-            });
+            {
+                let mut c = FULL.locked();
+                c.0.retain(|(k, _, _)| k.0 != id);
+                c.0.insert(0, (key, job.edit.clone(), bytes.clone()));
+                c.0.truncate(if lumenkorn_develop::low_memory() {
+                    2
+                } else {
+                    FULL_ENTRIES
+                });
+            }
             jpeg(bytes.to_vec())
         }
         Err(e) => {

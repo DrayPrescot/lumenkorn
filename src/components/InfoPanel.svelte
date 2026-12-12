@@ -13,14 +13,22 @@
 
   // --- Metadaten bearbeiten ---------------------------------------------------
   let editing = $state(false);
-  const metaIds = $derived(lib.targets());
-  // Anderes Foto oder andere Auswahl: Bearbeiten beenden. Verglichen wird der
-  // Text der IDs: Ein Neuladen der Liste (Scan, Import) liefert ein neues Array
-  // mit denselben Fotos und darf die Eingabe nicht verwerfen.
-  const metaKey = $derived(metaIds.join(","));
+  const metaIds = $derived(editing ? lib.targets() : []);
+  // Anderes Foto oder andere Auswahl: Bearbeiten beenden. Nur bei aktivem
+  // Bearbeiten rechnen, damit Strg+A auf 50 000 Fotos keinen riesigen String baut.
+  let editKey: string | null = null;
   $effect(() => {
-    void metaKey;
-    editing = false;
+    if (!editing) {
+      editKey = null;
+      return;
+    }
+    const next = metaIds.join(",");
+    if (editKey !== null && editKey !== next) {
+      editing = false;
+      editKey = null;
+    } else {
+      editKey = next;
+    }
   });
 
   // --- Personen ---------------------------------------------------------------

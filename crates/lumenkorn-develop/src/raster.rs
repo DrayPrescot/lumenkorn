@@ -9,6 +9,7 @@
 //! werden nacheinander dekodiert, damit parallele Thumbnails nicht gemeinsam
 //! den Speicher sprengen (eine fehlgeschlagene Allokation beendet den Prozess).
 
+use crate::LockExt;
 use crate::color::srgb_decode_lut_u16;
 use crate::image_f32::ImageF32;
 use image::codecs::png::PngDecoder;
@@ -76,22 +77,33 @@ fn png_limits() -> Limits {
     limits
 }
 
-/// Öffnet ein Rasterbild ohne die Standardgrenzen von `image` (siehe Moduldoc).
+/// Grenzen für andere Rasterformate (insbesondere TIFF): verhindert unbegrenzte
+/// Zwischenpuffer im Decoder vor [`decode_checked`], lässt aber große Panoramen
+/// und 16-/32-Bit-TIFFs innerhalb des Speicherbudgets zu.
+fn raster_limits() -> Limits {
+    let avail = crate::merge::available_bytes().map(|b| b as u64);
+    let mut limits = Limits::no_limits();
+    limits.max_alloc = Some(byte_limit(avail));
+    limits
+}
+
+/// Öffnet ein Rasterbild mit eigenem Speicherlimit (siehe Moduldoc).
 pub fn open(path: &Path) -> ImageResult<DynamicImage> {
     let mut reader = ImageReader::open(path)?.with_guessed_format()?;
     if reader.format() == Some(ImageFormat::Png) {
         return decode_checked(PngDecoder::with_limits(reader.into_inner(), png_limits())?);
     }
-    reader.limits(Limits::no_limits());
+    reader.limits(raster_limits());
     decode_checked(reader.into_decoder()?)
 }
 
 /// Pixelmaße, ohne die Pixel zu lesen (mit denselben Grenzen wie [`open`]).
 pub fn dimensions(path: &Path) -> ImageResult<(u32, u32)> {
-    let reader = ImageReader::open(path)?.with_guessed_format()?;
+    let mut reader = ImageReader::open(path)?.with_guessed_format()?;
     if reader.format() == Some(ImageFormat::Png) {
         return Ok(PngDecoder::with_limits(reader.into_inner(), png_limits())?.dimensions());
     }
+    reader.limits(raster_limits());
     reader.into_dimensions()
 }
 
@@ -101,13 +113,14 @@ const MAX_ICC: usize = 4 << 20;
 /// Eingebettetes Farbprofil, falls vorhanden (Lumenkorn selbst wertet es nicht
 /// aus; beim Umwandeln ins Archiv-JPEG geht es mit, für andere Programme).
 pub fn icc_profile(path: &Path) -> Option<Vec<u8>> {
-    let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    let mut reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
     let icc = if reader.format() == Some(ImageFormat::Png) {
         PngDecoder::with_limits(reader.into_inner(), png_limits())
             .ok()?
             .icc_profile()
             .ok()?
     } else {
+        reader.limits(raster_limits());
         reader.into_decoder().ok()?.icc_profile().ok()?
     };
     icc.filter(|p| !p.is_empty() && p.len() <= MAX_ICC)
@@ -121,7 +134,7 @@ fn decode_checked(decoder: impl ImageDecoder) -> ImageResult<DynamicImage> {
     if !decode_allowed(bytes, pixels, avail) {
         return Err(insufficient_memory());
     }
-    let _turn = (bytes > LARGE_BYTES).then(|| LARGE_TURN.lock().unwrap_or_else(|e| e.into_inner()));
+    let _turn = (bytes > LARGE_BYTES).then(|| LARGE_TURN.locked());
     DynamicImage::from_decoder(decoder)
 }
 

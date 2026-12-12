@@ -18,7 +18,7 @@
 use crate::error::{Error, Result};
 #[cfg(any(target_os = "linux", windows, test))]
 use lumenkorn_develop::i18n::tr_s;
-use lumenkorn_develop::tr;
+use lumenkorn_develop::{LockExt, tr};
 use ort::session::Session;
 use ort::session::builder::{GraphOptimizationLevel, SessionBuilder};
 use serde::{Deserialize, Serialize};
@@ -194,7 +194,7 @@ static ACTIVE: Mutex<Active> = Mutex::new(Active {
 
 /// Reiner Status: Auch nach einer Panik anderswo weiter benutzbar
 fn active_lock() -> std::sync::MutexGuard<'static, Active> {
-    ACTIVE.lock().unwrap_or_else(|e| e.into_inner())
+    ACTIVE.locked()
 }
 
 /// Wird von [`crate::runtime::init`] aufgerufen.
@@ -319,7 +319,7 @@ fn gpu_builder_mixed(
 ) -> Result<SessionBuilder> {
     let on_cpu = AtomicBool::new(false);
     let logger: ort::logging::LoggerFunction = Arc::new(move |_level, _cat, _id, _loc, msg| {
-        let mut ops = cpu_ops.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ops = cpu_ops.locked();
         let Some(ops) = ops.as_mut() else { return };
         for line in msg.lines() {
             if line.contains("placed on [") {
@@ -359,7 +359,7 @@ static GPU_TURN: Mutex<()> = Mutex::new(());
 
 fn gpu_turn() -> MutexGuard<'static, ()> {
     // Ein Panic in einem anderen Lauf macht die Sperre nicht unbrauchbar
-    GPU_TURN.lock().unwrap_or_else(|e| e.into_inner())
+    GPU_TURN.locked()
 }
 
 /// Ein geöffnetes Modell samt Platz (GPU/CPU). Alle Läufe gehen über
@@ -400,7 +400,7 @@ impl Model {
     pub fn lock(&self) -> ModelGuard<'_> {
         let gpu = self.gpu.then(gpu_turn);
         ModelGuard {
-            session: self.session.lock().unwrap_or_else(|e| e.into_inner()),
+            session: self.session.locked(),
             _gpu: gpu,
         }
     }
@@ -537,11 +537,7 @@ fn session_mixed(path: &Path, backend: Backend) -> Result<std::result::Result<Se
         gpu_builder_mixed(backend, cpu_ops.clone()).and_then(|mut b| Ok(b.commit_from_file(path)?))
     };
     // Ab hier nichts mehr sammeln (der Logger lebt mit der Sitzung weiter)
-    let ops = cpu_ops
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-        .unwrap_or_default();
+    let ops = cpu_ops.locked().take().unwrap_or_default();
     let session = built?;
     let mut heavy: Vec<String> = ops
         .into_iter()

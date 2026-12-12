@@ -83,10 +83,7 @@ impl Worker {
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 for job in rx {
-                    queued
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .remove(&job);
+                    queued.locked().remove(&job);
                     // Ein Fehler in einem Auftrag darf den Worker nicht beenden.
                     let run = std::panic::AssertUnwindSafe(|| match job {
                         Job::Scan(root_id) | Job::Rescan(root_id) => {

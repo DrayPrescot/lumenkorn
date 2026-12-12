@@ -9,6 +9,12 @@
 //! (kein passendes Gerät, zu wenig Grafikspeicher, Treiberfehler), fällt
 //! [`crate::pipeline::render_auto`] stillschweigend auf die CPU zurück.
 
+mod buffers;
+mod shader;
+
+pub(crate) use buffers::{ImageKey, image_key};
+
+use crate::LockExt;
 use crate::geometry;
 use crate::image_f32::ImageF32;
 use crate::masks;
@@ -18,7 +24,12 @@ use crate::pipeline::{
 };
 use crate::relight::GeoMap;
 use crate::source::{Source, SourceKind};
+use buffers::{
+    Bufs, ImgBuf, KEEP_LARGE_MAX, MAP_CAP, State, UPLOAD_BLOCK, evict_oldest, lock_or_reset,
+    par_scoped, storage, touch,
+};
 use serde::Serialize;
+use shader::{F_BASE, F_DENOISE, F_DETAIL, F_PACK, F_RAW, F_RELIGHT, F_WARP, shader_source};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use wgpu::Buffer;
@@ -81,7 +92,7 @@ pub fn set_enabled(on: bool) {
         // Ausgeschaltet: Grafikspeicher zurückgeben
         trim();
     }
-    *LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *LAST_ERROR.locked() = None;
 }
 
 pub fn status() -> GpuStatus {
@@ -91,8 +102,7 @@ pub fn status() -> GpuStatus {
         available: g.map(|r| r.is_ok()),
         info: g.and_then(|r| r.as_ref().ok()).map(|g| g.info.clone()),
         error: LAST_ERROR
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .locked()
             .clone()
             .or_else(|| g.and_then(|r| r.as_ref().err().cloned())),
     }
@@ -131,7 +141,7 @@ pub(crate) fn active() -> Option<&'static Gpu> {
 
 pub(crate) fn note_error(e: &str) {
     log::warn!("GPU-Bildbearbeitung fehlgeschlagen, rechne auf der CPU: {e}");
-    *LAST_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.to_string());
+    *LAST_ERROR.locked() = Some(e.to_string());
 }
 
 /// Ergebnis eines GPU-Durchlaufs.
@@ -202,14 +212,6 @@ struct U {
     wbm: [[f32; 4]; 3],
 }
 
-const F_RAW: u32 = 1;
-const F_DENOISE: u32 = 2;
-const F_BASE: u32 = 4;
-const F_DETAIL: u32 = 8;
-const F_PACK: u32 = 16;
-const F_WARP: u32 = 32;
-const F_RELIGHT: u32 = 64;
-
 #[derive(Clone, Copy)]
 enum P {
     Prep,
@@ -232,26 +234,51 @@ enum P {
     Curve,
 }
 
-const ENTRY_POINTS: [&str; 18] = [
-    "prep",
-    "luma_pass",
-    "map_down",
-    "blur_h",
-    "blur_v",
-    "tone",
-    "color",
-    "local_wb",
-    "blend",
-    "sharpen",
-    "overlay",
-    "geom",
-    "hsl",
-    "dark_pass",
-    "dehaze_pass",
-    "grade",
-    "mono",
-    "curve",
-];
+impl P {
+    const ALL: [P; 18] = [
+        P::Prep,
+        P::Luma,
+        P::MapDown,
+        P::BlurH,
+        P::BlurV,
+        P::Tone,
+        P::Color,
+        P::LocalWb,
+        P::Blend,
+        P::Sharpen,
+        P::Overlay,
+        P::Geom,
+        P::Hsl,
+        P::Dark,
+        P::Dehaze,
+        P::Grade,
+        P::Mono,
+        P::Curve,
+    ];
+
+    const fn entry_point(self) -> &'static str {
+        match self {
+            P::Prep => "prep",
+            P::Luma => "luma_pass",
+            P::MapDown => "map_down",
+            P::BlurH => "blur_h",
+            P::BlurV => "blur_v",
+            P::Tone => "tone",
+            P::Color => "color",
+            P::LocalWb => "local_wb",
+            P::Blend => "blend",
+            P::Sharpen => "sharpen",
+            P::Overlay => "overlay",
+            P::Geom => "geom",
+            P::Hsl => "hsl",
+            P::Dark => "dark_pass",
+            P::Dehaze => "dehaze_pass",
+            P::Grade => "grade",
+            P::Mono => "mono",
+            P::Curve => "curve",
+        }
+    }
+}
 
 /// Zuordnung der Puffer zu den Bindungen 1–8 des Shaders.
 #[derive(Default, Clone, Copy)]
@@ -289,18 +316,6 @@ fn lines(n: usize) -> [u32; 3] {
     [n.div_ceil(64) as u32, 1, 1]
 }
 
-/// Größte Helligkeitskarte (Klarheit, siehe `pipeline::DETAIL_MAP`)
-const MAP_CAP: usize = crate::pipeline::DETAIL_MAP.0 * crate::pipeline::DETAIL_MAP.0;
-const _: () = assert!(
-    crate::pipeline::DETAIL_MAP.0 >= crate::pipeline::BASE_MAP.0
-        && crate::pipeline::DETAIL_MAP.0 >= crate::pipeline::DEHAZE_MAP.0,
-    "MAP_CAP muss die größte Karte fassen"
-);
-/// Größere Sätze bleiben bis hierhin für die Zoomansicht erhalten (sonst
-/// würde jedes Verschieben bei 100 % Gigabytes neu anlegen und hochladen);
-/// freigegeben werden sie beim Verlassen des Entwickelns bzw. nach dem Export.
-const KEEP_LARGE_MAX: usize = 64 << 20;
-
 // --- Gerät und Puffer --------------------------------------------------------------
 
 pub struct Gpu {
@@ -314,255 +329,6 @@ pub struct Gpu {
     max_binding: u64,
     uniform_stride: u64,
     state: Mutex<State>,
-}
-
-struct ImgBuf {
-    buf: Buffer,
-    key: Option<ImageKey>,
-}
-
-/// Puffersatz für Bilder bis `cap` Pixel.
-struct Bufs {
-    cap: usize,
-    src: ImgBuf,
-    dn: Option<ImgBuf>,
-    img: Buffer,
-    loc: Buffer,
-    tmp: Buffer,
-    y: Buffer,
-    packed: Buffer,
-    /// Rücklesepuffer, erst bei Bedarf in der nötigen Größe angelegt (8-Bit-
-    /// Vorschau 4 Byte je Pixel, Float-Export 16) und nur zum Vergrößern neu erstellt.
-    staging: Mutex<Option<(Buffer, u64)>>,
-    used: u64,
-}
-
-struct State {
-    sets: Vec<Bufs>,
-    maps: [Buffer; 3],
-    uniform: Option<(Buffer, u64)>,
-    alphas: Vec<(Arc<Vec<f32>>, Buffer)>,
-    /// Tabelle der Gradationskurve (`curve::CurveLut`) und ihr Puffer
-    curve: Option<(Vec<f32>, Buffer)>,
-    /// Oberflächenkarte der Neubelichtung und ihr Puffer
-    geo: Option<(Arc<GeoMap>, Buffer)>,
-    /// Lampen der Neubelichtung (`relight::Setup::lights`) und ihr Puffer
-    lights: Option<(Vec<f32>, Buffer)>,
-    /// Schattenfelder der Lampen (`relight::Setup::shadows`), hintereinander
-    shadows: Option<(Vec<Arc<Vec<f32>>>, Buffer)>,
-    tick: u64,
-}
-
-/// Erkennt, ob ein Quellbild schon auf der GPU liegt.
-///
-/// Adresse und Größe allein genügen nicht: Ein freigegebener großer Puffer
-/// wird oft für das nächste gleich große Bild wiederverwendet. Deshalb gehören
-/// dazu (a) Stichproben über das *ganze* Bild – verschiedene Fotos (Serien mit
-/// gleichem Himmel) unterscheiden sich durch Rauschen praktisch überall – und
-/// (b) eine Kennung des Aufrufers (`ident`, 0 = keine). Die braucht es für
-/// Fassungen, die sich nur in einem kleinen Bereich unterscheiden, den keine
-/// Stichprobe sicher trifft: Die Pipeline vergibt jeder neu erzeugten
-/// reparierten Quelle eine fortlaufende Nummer (`pipeline::repaired_source`).
-/// Ein vollständiger Inhalts-Hash wäre bei jedem Reglerzug zu teuer.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct ImageKey(usize, usize, usize, u64, u64);
-
-/// Konstanten der RAW-Tonwertabbildung (sigmoid nach darktable, Umrechnung
-/// sRGB ↔ Rec.2020) für den Shader – Zeilen der Matrizen als vec3.
-fn raw_tone_consts() -> String {
-    let t = crate::pipeline::raw_tone_setup();
-    let s = &t.sigmoid;
-    let row = |name: &str, r: [f32; 3]| {
-        format!(
-            "const {name}: vec3<f32> = vec3<f32>({:?}, {:?}, {:?});
-",
-            r[0], r[1], r[2]
-        )
-    };
-    let mut out = String::new();
-    for (name, m) in [("TO2020", &t.to_rec2020), ("TOSRGB", &t.to_srgb)] {
-        for (i, r) in m.iter().enumerate() {
-            out += &row(&format!("{name}_{i}"), *r);
-        }
-    }
-    for (name, v) in [
-        ("SIG_WHITE", s.white_target),
-        ("SIG_PAPER_EXP", s.paper_exposure),
-        ("SIG_FOG", s.film_fog),
-        ("SIG_FILM_POWER", s.film_power),
-        ("SIG_PAPER_POWER", s.paper_power),
-        ("SIG_HUE", s.hue_preservation),
-    ] {
-        out += &format!(
-            "const {name}: f32 = {v:?};
-"
-        );
-    }
-    out
-}
-
-/// Shader-Quelltext mit den Konstanten aus pipeline.rs/color.rs als Kopf –
-/// so stehen die Zahlen nur einmal im Code. `{:?}` schreibt f32 immer mit
-/// Dezimalpunkt und exakt umkehrbar, der Shader rechnet also mit denselben Werten.
-fn shader_source() -> String {
-    use crate::color::{
-        HSL_GRAY_EDGE, HSL_HUE_RANGE, HSL_LUM_RANGE, HSL_MIN_CHROMA, LUMA, OKLAB_LAB_TO_LMS,
-        OKLAB_LIN_TO_LMS, OKLAB_LMS_TO_LAB, OKLAB_LMS_TO_LIN,
-    };
-    use crate::pipeline::{
-        APPLY_LUMA_EPS, BLACKS_GAIN, BLACKS_RANGE, CLARITY_GAIN, CONTRAST_MIX, DEHAZE_CHROMA,
-        DEHAZE_GAIN, DEHAZE_MIN_T, HAZE_ADD, HIGHLIGHT_RANGE, MID_WEIGHT_K, OVERLAY_COLOR,
-        OVERLAY_OPACITY, SHADOW_HIGHLIGHT_GAIN, SHADOW_RANGE, SHARPEN_GAIN, SHARPEN_THRESHOLD,
-        SKIN_EDGE, SKIN_PROTECT, SOFT_CLIP_KNEE, WHITES_GAIN, WHITES_RANGE,
-    };
-    let f = |name: &str, v: f32| format!("const {name}: f32 = {v:?};\n");
-    let list = |v: &[f32]| {
-        v.iter()
-            .map(|x| format!("{x:?}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let c = crate::color::HSL_CENTERS;
-    let v2 = |name: &str, v: (f32, f32)| {
-        format!(
-            "const {name} = vec2<f32>({:?}, {:?});
-",
-            v.0, v.1
-        )
-    };
-    let rows3 = |name: &str, m: &[[f32; 3]; 3]| {
-        let r: Vec<String> = m
-            .iter()
-            .map(|r| format!("vec3<f32>({})", list(r)))
-            .collect();
-        format!(
-            "const {name} = array<vec3<f32>, 3>({});
-",
-            r.join(", ")
-        )
-    };
-    let rows2 = |name: &str, m: &[[f32; 2]; 3]| {
-        let r: Vec<String> = m
-            .iter()
-            .map(|r| format!("vec2<f32>({})", list(r)))
-            .collect();
-        format!(
-            "const {name} = array<vec2<f32>, 3>({});
-",
-            r.join(", ")
-        )
-    };
-    [
-        v2("SHADOW_RANGE", SHADOW_RANGE),
-        v2("HIGHLIGHT_RANGE", HIGHLIGHT_RANGE),
-        v2("WHITES_RANGE", WHITES_RANGE),
-        v2("BLACKS_RANGE", BLACKS_RANGE),
-        f("MID_WEIGHT_K", MID_WEIGHT_K),
-        f("APPLY_LUMA_EPS", APPLY_LUMA_EPS),
-        f("HSL_MIN_CHROMA", HSL_MIN_CHROMA),
-        format!(
-            "const LUMA = vec3<f32>({});
-",
-            list(&LUMA)
-        ),
-        f("SKIN_PROTECT", SKIN_PROTECT),
-        f("HSL_GRAY_EDGE", HSL_GRAY_EDGE),
-        f("HSL_HUE_RANGE", HSL_HUE_RANGE),
-        f("HSL_LUM_RANGE", HSL_LUM_RANGE),
-        rows3("OKLAB_LIN_TO_LMS", &OKLAB_LIN_TO_LMS),
-        rows3("OKLAB_LMS_TO_LAB", &OKLAB_LMS_TO_LAB),
-        rows2("OKLAB_LAB_TO_LMS", &OKLAB_LAB_TO_LMS),
-        rows3("OKLAB_LMS_TO_LIN", &OKLAB_LMS_TO_LIN),
-        raw_tone_consts(),
-        f("SKIN_EDGE", SKIN_EDGE),
-        f("SOFT_CLIP_KNEE", SOFT_CLIP_KNEE),
-        f("SHADOW_HIGHLIGHT_GAIN", SHADOW_HIGHLIGHT_GAIN),
-        f("WHITES_GAIN", WHITES_GAIN),
-        f("BLACKS_GAIN", BLACKS_GAIN),
-        f("CLARITY_GAIN", CLARITY_GAIN),
-        f("CONTRAST_MIX", CONTRAST_MIX),
-        f("DEHAZE_GAIN", DEHAZE_GAIN),
-        f("DEHAZE_CHROMA", DEHAZE_CHROMA),
-        f("DEHAZE_MIN_T", DEHAZE_MIN_T),
-        f("HAZE_ADD", HAZE_ADD),
-        f("SHARPEN_GAIN", SHARPEN_GAIN),
-        f("SHARPEN_THRESHOLD", SHARPEN_THRESHOLD),
-        f("OVERLAY_OPACITY", OVERLAY_OPACITY),
-        f("FALLOFF_MAX", crate::relight::FALLOFF_MAX),
-        format!(
-            "const LIGHT_FLOATS: u32 = {}u;
-",
-            crate::relight::LIGHT_FLOATS
-        ),
-        format!("const CURVE_LUT: u32 = {}u;\n", crate::curve::CURVE_LUT),
-        format!("const CURVE_EACH: u32 = {}u;\n", crate::curve::MODE_EACH),
-        format!(
-            "const CURVE_PRESERVE: u32 = {}u;\n",
-            crate::curve::MODE_PRESERVE
-        ),
-        format!(
-            "const OVERLAY_COLOR = vec3<f32>({});\n",
-            list(&OVERLAY_COLOR)
-        ),
-        format!(
-            "const HSL_CENTERS = array<f32, {}>({});\n",
-            c.len(),
-            list(&c)
-        ),
-        include_str!("pipeline.wgsl").to_string(),
-    ]
-    .concat()
-}
-
-/// Zahl der Stichproben für [`image_key`].
-const KEY_SAMPLES: usize = 4096;
-
-pub(crate) fn image_key(img: &ImageF32, ident: u64) -> ImageKey {
-    let n = img.data.len();
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    if n > 0 {
-        // Gleichmäßig über alle Zeilen verteilt, je Abschnitt leicht versetzt
-        // (sonst träfen die Proben bei passender Breite immer dieselbe Spalte).
-        let step = n.div_ceil(KEY_SAMPLES).max(1);
-        for k in 0..KEY_SAMPLES.min(n) {
-            let i = (k * step + (k * 7919) % step).min(n - 1);
-            for v in img.data[i] {
-                h = (h ^ v.to_bits() as u64).wrapping_mul(0x100_0000_01b3);
-            }
-        }
-    }
-    ImageKey(img.data.as_ptr() as usize, img.width, img.height, h, ident)
-}
-
-/// Rückt den Eintrag `pos` ans Ende (zuletzt benutzt).
-fn touch<T>(v: &mut Vec<T>, pos: usize) {
-    let e = v.remove(pos);
-    v.push(e);
-}
-
-/// Behält vom Ende her (zuletzt benutzt) so viele Einträge, wie in `limit`
-/// Bytes passen; ältere am Anfang fallen weg.
-fn evict_oldest<T>(v: &mut Vec<T>, size: impl Fn(&T) -> usize, limit: usize) {
-    let mut bytes = 0usize;
-    let keep_from = v
-        .iter()
-        .rposition(|e| {
-            bytes += size(e);
-            bytes > limit
-        })
-        .map_or(0, |i| i + 1);
-    v.drain(..keep_from);
-}
-
-fn storage(device: &wgpu::Device, label: &str, bytes: u64) -> Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size: bytes.max(16),
-        usage: wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::COPY_DST
-            | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: false,
-    })
 }
 
 impl Gpu {
@@ -669,9 +435,10 @@ impl Gpu {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipes = ENTRY_POINTS
+        let pipes = P::ALL
             .iter()
-            .map(|ep| {
+            .map(|p| {
+                let ep = p.entry_point();
                 device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                     label: Some(ep),
                     layout: Some(&pl),
@@ -731,131 +498,11 @@ impl Gpu {
     }
 }
 
-/// Sperrt `m`. Ist die Sperre vergiftet (ein Panic beim Hochladen oder
-/// Auslesen), kann der Inhalt halb beschrieben sein: `reset` verwirft ihn,
-/// damit der nächste Lauf alles sauber neu anlegt.
-fn lock_or_reset<T>(m: &Mutex<T>, reset: impl FnOnce(&mut T)) -> std::sync::MutexGuard<'_, T> {
-    match m.lock() {
-        Ok(g) => g,
-        Err(e) => {
-            log::warn!("GPU-Zustand war vergiftet, Puffer werden neu angelegt");
-            let mut g = e.into_inner();
-            reset(&mut g);
-            m.clear_poison();
-            g
-        }
-    }
-}
-
 impl Gpu {
     fn lock_state(&self) -> std::sync::MutexGuard<'_, State> {
         lock_or_reset(&self.state, State::reset)
     }
-}
 
-impl State {
-    /// Verwirft alle zwischengespeicherten Puffer (nach einem Panic).
-    fn reset(&mut self) {
-        self.sets.clear();
-        self.alphas.clear();
-        self.uniform = None;
-        self.curve = None;
-        self.geo = None;
-        self.lights = None;
-    }
-
-    /// Puffersatz für mindestens `n` Pixel (wiederverwendet oder neu).
-    fn set_for(&mut self, device: &wgpu::Device, n: usize, max_binding: u64) -> usize {
-        self.tick += 1;
-        let tick = self.tick;
-        if let Some(i) = self
-            .sets
-            .iter()
-            .enumerate()
-            // Nicht viel größer als nötig: Ein 60-MP-Satz soll kein Thumbnail
-            // bedienen (die Mindestgröße eines Satzes ist 1 Mi Pixel).
-            .filter(|(_, s)| s.cap >= n && s.cap <= 4 * n.max(1 << 20))
-            .min_by_key(|(_, s)| s.cap)
-            .map(|(i, _)| i)
-        {
-            self.sets[i].used = tick;
-            return i;
-        }
-        // Vorschau (≈3 MP) und Thumbnails (<1 MP) behalten je einen Satz.
-        if self.sets.len() >= 2 {
-            let lru = (0..self.sets.len())
-                .min_by_key(|i| self.sets[*i].used)
-                .unwrap();
-            self.sets.remove(lru);
-        }
-        let cap = if n <= 1 << 20 {
-            1 << 20
-        } else {
-            n.next_multiple_of(1 << 18)
-        };
-        // Aufrunden darf die Puffergrenze der Karte nicht sprengen
-        let cap = if (cap as u64) * 16 > max_binding {
-            n
-        } else {
-            cap
-        };
-        let v4 = (cap * 16) as u64;
-        let f = (cap * 4) as u64;
-        self.sets.push(Bufs {
-            cap,
-            src: ImgBuf {
-                buf: storage(device, "quelle", v4),
-                key: None,
-            },
-            dn: None,
-            img: storage(device, "bild", v4),
-            loc: storage(device, "ebene", v4),
-            tmp: storage(device, "tmp", v4),
-            y: storage(device, "helligkeit", f),
-            packed: storage(device, "rgba8", f),
-            staging: Mutex::new(None),
-            used: tick,
-        });
-        self.sets.len() - 1
-    }
-}
-
-/// Pixel je Hochlade-Block: 64 MB RGBA-f32.
-const UPLOAD_BLOCK: usize = (64 << 20) / 16;
-
-/// Teilt `out` (je Einheit `ko` Elemente) und `inp` (je Einheit `ki`) in
-/// gleich große Stücke und rechnet sie auf eigenen Threads um.
-///
-/// Bewusst ohne rayon: Hochladen und Rücklesen laufen unter der
-/// Zustandssperre, und parallele Arbeit mit rayon unter einer Sperre kann sich
-/// verklemmen – wartet ein rayon-Thread in `par_iter`, übernimmt er womöglich
-/// ein anderes Rendern (z. B. ein Thumbnail), das dieselbe Sperre will.
-fn par_scoped<T: Send, U: Sync>(
-    out: &mut [T],
-    ko: usize,
-    inp: &[U],
-    ki: usize,
-    f: impl Fn(&mut [T], &[U]) + Sync,
-) {
-    let units = (out.len() / ko).min(inp.len() / ki);
-    let threads = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .min(units.div_ceil(1 << 16))
-        .max(1);
-    if threads == 1 {
-        f(out, inp);
-        return;
-    }
-    let per = units.div_ceil(threads);
-    std::thread::scope(|sc| {
-        for (o, i) in out.chunks_mut(per * ko).zip(inp.chunks(per * ki)) {
-            let f = &f;
-            sc.spawn(move || f(o, i));
-        }
-    });
-}
-
-impl Gpu {
     /// Lädt ein Bild als RGBA-f32 hoch – in Blöcken statt über eine volle
     /// RGBA-Kopie (16 B/Pixel, bei 60 MP 960 MB nur für das Hochladen).
     /// Nach jedem Block wird abgeschickt, damit wgpu nicht alle
@@ -972,27 +619,31 @@ impl<'a> Ctx<'a> {
         if !t.active() {
             return;
         }
-        self.luma(img);
         let mut u = self.base_u();
         let (base, detail) = (&self.maps[0], &self.maps[1]);
         let mut b = Binds {
             outa: Some(img),
-            fa: Some(self.y),
             ..Default::default()
         };
-        if t.highlights != 0.0 || t.shadows != 0.0 {
-            let (mw, mh) = self.build_map(base, BASE_MAP.0, BASE_MAP.1);
-            u.mw = mw;
-            u.mh = mh;
-            u.flags |= F_BASE;
-            b.fb = Some(base);
-        }
-        if t.clarity != 0.0 {
-            let (dw, dh) = self.build_map(detail, DETAIL_MAP.0, DETAIL_MAP.1);
-            u.dw = dw;
-            u.dh = dh;
-            u.flags |= F_DETAIL;
-            b.fc = Some(detail);
+        // Ohne Lichter/Tiefen/Klarheit (Standard bei jedem RAW) keinen
+        // separaten Luma-Pass ausführen – spart 1,2 GB VRAM-Transfer bei 60 MP.
+        if t.needs_maps() {
+            self.luma(img);
+            b.fa = Some(self.y);
+            if t.highlights != 0.0 || t.shadows != 0.0 {
+                let (mw, mh) = self.build_map(base, BASE_MAP.0, BASE_MAP.1);
+                u.mw = mw;
+                u.mh = mh;
+                u.flags |= F_BASE;
+                b.fb = Some(base);
+            }
+            if t.clarity != 0.0 {
+                let (dw, dh) = self.build_map(detail, DETAIL_MAP.0, DETAIL_MAP.1);
+                u.dw = dw;
+                u.dh = dh;
+                u.flags |= F_DETAIL;
+                b.fc = Some(detail);
+            }
         }
         u.blacks = t.blacks;
         u.whites = t.whites;
@@ -1270,7 +921,7 @@ impl Gpu {
         );
 
         let result = {
-            let st = &*st;
+            let st = &mut *st;
             let set = &st.sets[si];
             let mut cx = Ctx {
                 ops: Vec::new(),
@@ -1311,13 +962,25 @@ impl Gpu {
                 size: out_bytes,
             });
 
-            let (ubuf, usize_) = st.uniform.as_ref().expect("angelegt");
+            // Parameterpuffer exakt nach der tatsächlichen Zahl der Durchläufe
+            // bemessen (kein Überlauf im Release-Build bei vielen Masken/Stufen).
             let runs = cx
                 .ops
                 .iter()
                 .filter(|o| matches!(o, Op::Run { .. }))
                 .count() as u64;
-            debug_assert!(runs * self.uniform_stride <= *usize_);
+            let need = (runs * self.uniform_stride).max(256 * self.uniform_stride);
+            if st.uniform.as_ref().is_none_or(|(_, size)| *size < need) {
+                let b = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("parameter"),
+                    size: need,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let size = b.size();
+                st.uniform = Some((b, size));
+            }
+            let (ubuf, _) = st.uniform.as_ref().expect("eben angelegt");
             self.submit(cx, ubuf, geo.out_w, geo.out_h, pack, oom, val)
         };
 
@@ -1393,19 +1056,6 @@ impl Gpu {
                     .expect("eben hochgeladen")
             })
             .collect();
-
-        // Parameterpuffer: obere Schranke für die Zahl der Durchläufe
-        let bound = (64 + 40 * layers.len() as u64) * self.uniform_stride;
-        if st.uniform.as_ref().is_none_or(|(_, size)| *size < bound) {
-            let b = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("parameter"),
-                size: bound.max(256 * self.uniform_stride),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let size = b.size();
-            st.uniform = Some((b, size));
-        }
 
         // Gradationskurve: Tabelle hochladen, wenn sie sich geändert hat
         if let Some(data) = curve
@@ -1734,7 +1384,7 @@ impl Gpu {
 
     /// Rücklesepuffer anlegen bzw. nur bei größerem Bedarf neu erstellen.
     fn staging_buffer(&self, set: &Bufs, out_bytes: u64) -> Buffer {
-        let mut g = set.staging.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = set.staging.locked();
         if g.as_ref().is_none_or(|(_, size)| *size < out_bytes) {
             *g = Some((
                 self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1896,71 +1546,6 @@ impl Gpu {
         };
         staging.unmap();
         Ok(out)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Gleicher Puffer (also gleiche Adresse), neuer Inhalt nur in der unteren
-    /// Bildhälfte – etwa ein anderes Foto einer Serie mit gleichem Himmel.
-    #[test]
-    fn image_key_sees_changes_outside_top_strip() {
-        let mut img = ImageF32::from_fn(2000, 1000, |x, y| [x as f32, y as f32, 0.5]);
-        let a = image_key(&img, 0);
-        for p in &mut img.data[600 * 2000..] {
-            p[2] = 0.25;
-        }
-        let b = image_key(&img, 0);
-        assert_eq!(a.0, b.0, "Testaufbau: gleiche Adresse");
-        assert_ne!(a, b);
-    }
-
-    /// Fassungen, die sich nur in einem kleinen Flicken unterscheiden, trennt
-    /// erst die Kennung des Aufrufers.
-    #[test]
-    fn image_key_includes_identity() {
-        let img = ImageF32::from_fn(64, 64, |x, y| [x as f32, y as f32, 0.0]);
-        assert_eq!(image_key(&img, 3), image_key(&img, 3));
-        assert_ne!(image_key(&img, 3), image_key(&img, 4));
-    }
-
-    #[test]
-    fn mask_cache_keeps_most_recent() {
-        // Einträge (Name, Bytes); hinten = zuletzt benutzt
-        let mut v = vec![("alt", 300), ("mittel", 300), ("neu", 300)];
-        evict_oldest(&mut v, |e| e.1, 700);
-        assert_eq!(v, [("mittel", 300), ("neu", 300)]);
-        // Wiederbenutzt rückt ans Ende und überlebt
-        let mut v = vec![("a", 300), ("b", 300), ("c", 300)];
-        touch(&mut v, 0);
-        evict_oldest(&mut v, |e| e.1, 700);
-        assert_eq!(v, [("c", 300), ("a", 300)]);
-        // Alles passt: nichts fällt weg
-        let mut v = vec![("a", 1), ("b", 1)];
-        evict_oldest(&mut v, |e| e.1, 2);
-        assert_eq!(v.len(), 2);
-    }
-}
-
-#[cfg(test)]
-mod lock_tests {
-    use super::*;
-
-    #[test]
-    fn poisoned_state_is_reset() {
-        let m = Mutex::new(vec![1, 2, 3]);
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _g = m.lock().unwrap();
-            panic!("Hochladen abgestürzt");
-        }));
-        assert!(m.is_poisoned());
-        assert!(lock_or_reset(&m, |v| v.clear()).is_empty());
-        assert!(!m.is_poisoned());
-        // Ohne Vergiftung bleibt der Inhalt
-        m.lock().unwrap().push(7);
-        assert_eq!(*lock_or_reset(&m, |v| v.clear()), vec![7]);
     }
 }
 

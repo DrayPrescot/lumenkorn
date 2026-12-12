@@ -24,7 +24,7 @@
   }
 
   let strictness = $state<Strictness>(loadStrictness());
-  let result = $state<CullResult | null>(null);
+  let result = $state.raw<CullResult | null>(null);
   let progress = $state({ done: 0, total: 0 });
   let running = $state(true);
   let applying = $state(false);

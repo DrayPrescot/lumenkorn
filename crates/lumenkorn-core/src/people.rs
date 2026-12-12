@@ -197,7 +197,7 @@ struct Cluster {
 }
 
 impl Cluster {
-    fn add(&mut self, e: &[f32], confirmed: bool) {
+    fn accumulate(&mut self, e: &[f32], confirmed: bool) {
         if self.sum.is_empty() {
             self.sum = vec![0.0; e.len()];
             self.confirmed_sum = vec![0.0; e.len()];
@@ -212,7 +212,15 @@ impl Cluster {
             }
             self.confirmed += 1;
         }
+    }
+
+    fn finish(&mut self) {
         self.cent = self.centroid().unwrap_or_default();
+    }
+
+    fn add(&mut self, e: &[f32], confirmed: bool) {
+        self.accumulate(e, confirmed);
+        self.finish();
     }
 
     fn centroid(&self) -> Option<Vec<f32>> {
@@ -263,6 +271,20 @@ impl PeopleIndex {
         let c = self.clusters.entry(person).or_default();
         c.named |= named;
         c.add(e, confirmed);
+    }
+
+    /// Wie [`add`], aber ohne sofortiges Normieren des Zentroids (für Massenaufbau
+    /// mit anschließendem [`finalize`]).
+    fn add_bulk(&mut self, person: i64, named: bool, e: &[f32], confirmed: bool) {
+        let c = self.clusters.entry(person).or_default();
+        c.named |= named;
+        c.accumulate(e, confirmed);
+    }
+
+    fn finalize(&mut self) {
+        for c in self.clusters.values_mut() {
+            c.finish();
+        }
     }
 }
 
@@ -322,8 +344,9 @@ impl Catalog {
         })?;
         for row in rows {
             let (pid, named, blob, confirmed) = row?;
-            idx.add(pid, named, &from_blob(&blob), confirmed);
+            idx.add_bulk(pid, named, &from_blob(&blob), confirmed);
         }
+        idx.finalize();
         Ok(idx)
     }
 

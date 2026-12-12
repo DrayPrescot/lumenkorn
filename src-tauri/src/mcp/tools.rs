@@ -212,7 +212,7 @@ pub(super) async fn list_library(app: &AppHandle, a: &Value) -> ToolResult {
         }
     }
     let projects = crate::commands::list_projects(state.clone()).map_err(e)?;
-    let people = crate::people::people_list(state.clone()).map_err(e)?;
+    let people = crate::people::people_list(app.clone()).await.map_err(e)?;
     let groups = crate::people::person_groups(state.clone()).map_err(e)?;
     let presets = crate::develop::preset_list(state.clone()).map_err(e)?;
     text(json!({
@@ -514,23 +514,30 @@ pub(super) fn set_develop_settings_tool() -> Value {
 }
 
 pub(super) async fn set_develop_settings(app: &AppHandle, a: &Value) -> ToolResult {
+    // Felder, die über eigene Werkzeuge laufen oder an App-Dateien hängen
+    // (siehe `develop_settings_description_names_every_field` in mcp/mod.rs)
+    const EXCLUDED: &[&str] = &["version", "masks", "denoise", "repairs", "relight"];
     let state = app.state::<AppState>();
     let ids = ids(a, "ids")?;
-    let patch = arg(a, "settings")
-        .filter(|v| v.is_object())
+    let patch_obj = arg(a, "settings")
+        .and_then(Value::as_object)
         .ok_or("`settings` (object) is required")?;
     let known = serde_json::to_value(DevelopParams::default()).unwrap_or_default();
+    let mut allowed = serde_json::Map::new();
+    let mut unknown: Vec<&String> = Vec::new();
+    for (k, v) in patch_obj {
+        if EXCLUDED.contains(&k.as_str()) || known.get(k.as_str()).is_none() {
+            unknown.push(k);
+        } else {
+            allowed.insert(k.clone(), v.clone());
+        }
+    }
+    let filtered = Value::Object(allowed);
     keep_edits(app, &ids)?;
-    let unknown: Vec<&String> = patch
-        .as_object()
-        .unwrap()
-        .keys()
-        .filter(|k| known.get(k.as_str()).is_none())
-        .collect();
     for id in &ids {
         let cur = crate::develop::develop_params(state.clone(), *id).map_err(e)?;
         let mut v = serde_json::to_value(&cur).unwrap_or_default();
-        merge(&mut v, patch);
+        merge(&mut v, &filtered);
         let p: DevelopParams = serde_json::from_value(v).map_err(|x| format!("settings: {x}"))?;
         crate::develop::develop_save(app.clone(), state.clone(), vec![*id], p.sanitized())
             .map_err(e)?;
@@ -874,7 +881,6 @@ pub(super) fn non_default(p: &DevelopParams) -> Value {
 }
 
 pub(super) async fn search(app: &AppHandle, a: &Value) -> ToolResult {
-    let state = app.state::<AppState>();
     let scope = if let Some(f) = arg(a, "folder").and_then(Value::as_str) {
         Scope::Folder {
             path: f.to_string(),
@@ -921,7 +927,9 @@ pub(super) async fn search(app: &AppHandle, a: &Value) -> ToolResult {
         q.search = text_q.map(str::to_string);
         q.min_rating = min_rating;
         q.exts = exts;
-        crate::commands::query_images(state.clone(), q).map_err(e)?
+        crate::commands::query_images(app.clone(), q)
+            .await
+            .map_err(e)?
     };
     if let Some(f) = arg(a, "flag").and_then(Value::as_str) {
         let want = match f {

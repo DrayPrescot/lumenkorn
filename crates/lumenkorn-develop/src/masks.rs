@@ -1,6 +1,7 @@
 //! Masken auswerten: aus den Formen einer Maskenebene wird pro Pixel eine
 //! Deckkraft 0…1 berechnet.
 
+use crate::LockExt;
 use crate::color::smoothstep;
 use crate::image_f32::ImageF32;
 use crate::params::{ColorSample, MaskLayer, MaskShape, Stroke};
@@ -78,15 +79,12 @@ static CACHE: Mutex<Vec<CacheEntry>> = Mutex::new(Vec::new());
 
 /// Verwirft alle zwischengespeicherten Masken.
 pub(crate) fn release_cache() {
-    CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    CACHE.locked().clear();
 }
 
 /// Nur Masken in voller Auflösung verwerfen (nach einem Export).
 pub(crate) fn release_large() {
-    CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .retain(|e| e.3.len() <= crate::LARGE_PIXELS);
+    CACHE.locked().retain(|e| e.3.len() <= crate::LARGE_PIXELS);
 }
 
 /// Wie [`evaluate`], aber zwischengespeichert: Solange sich die Formen einer
@@ -128,7 +126,7 @@ pub(crate) fn evaluate_cached(
         hw.0.finish()
     };
     if complete {
-        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = CACHE.locked();
         if let Some(pos) = c
             .iter()
             .position(|(k, cw, ch, _)| *cw == w && *ch == h && *k == key)
@@ -141,7 +139,7 @@ pub(crate) fn evaluate_cached(
     }
     let a = Arc::new(evaluate(layer, w, h, store, image));
     if complete {
-        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = CACHE.locked();
         c.insert(0, (key, w, h, a.clone()));
         c.truncate(entries);
         // Volle Auflösung (Zoom) belegt viel Speicher: ~256 MB behalten, aber

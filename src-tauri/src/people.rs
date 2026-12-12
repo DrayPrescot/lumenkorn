@@ -250,10 +250,10 @@ pub fn people_status(state: State<AppState>) -> Result<PeopleStatus, Error> {
     })
 }
 
-#[tauri::command(async)]
-pub fn people_list(state: State<AppState>) -> Result<Vec<Person>, Error> {
+#[tauri::command]
+pub async fn people_list(app: AppHandle) -> Result<Vec<Person>, Error> {
     // Bei vielen Gruppen ~100 ms; während der Gesichtserkennung alle 1,5 s abgefragt
-    crate::read_catalog(&state, |c| c.list_people())
+    crate::blocking(app, |state| crate::read_catalog(state, |c| c.list_people())).await
 }
 
 #[tauri::command(async)]
@@ -306,13 +306,16 @@ pub fn image_faces(state: State<AppState>, id: i64) -> Result<Vec<FaceInfo>, Err
     state.catalog.locked().image_faces(id)
 }
 
-#[tauri::command(async)]
-pub fn person_rename(state: State<AppState>, id: i64, name: String) -> Result<i64, Error> {
-    // Den Index der Analyse weiterreichen: Er wird nachgeführt statt bei jedem
-    // Klick neu aufgebaut (bei Fehlern verworfen). Sperren in derselben
-    // Reihenfolge wie `run_batch`: Katalog, dann Index.
-    let mut cat = state.catalog.locked();
-    cat.name_person(id, &name, &mut state.people.index.locked())
+#[tauri::command]
+pub async fn person_rename(app: AppHandle, id: i64, name: String) -> Result<i64, Error> {
+    crate::blocking(app, move |state| {
+        // Den Index der Analyse weiterreichen: Er wird nachgeführt statt bei jedem
+        // Klick neu aufgebaut (bei Fehlern verworfen). Sperren in derselben
+        // Reihenfolge wie `run_batch`: Katalog, dann Index.
+        let mut cat = state.catalog.locked();
+        cat.name_person(id, &name, &mut state.people.index.locked())
+    })
+    .await
 }
 
 #[tauri::command(async)]
@@ -376,12 +379,15 @@ pub fn person_delete(state: State<AppState>, id: i64) -> Result<(), Error> {
 
 /// Alle Fotos erneut nach Gesichtern absuchen. Namen bleiben erhalten,
 /// Zuordnungen werden neu vorgeschlagen.
-#[tauri::command(async)]
-pub fn people_rescan(state: State<AppState>) -> Result<(), Error> {
-    state.catalog.locked().reset_faces()?;
-    state.people.invalidate();
-    *state.people.load_error.locked() = None;
-    let _ = std::fs::remove_dir_all(thumb_dir(&state));
-    state.worker.submit(crate::worker::Job::Faces);
-    Ok(())
+#[tauri::command]
+pub async fn people_rescan(app: AppHandle) -> Result<(), Error> {
+    crate::blocking(app, |state| {
+        state.catalog.locked().reset_faces()?;
+        state.people.invalidate();
+        *state.people.load_error.locked() = None;
+        let _ = std::fs::remove_dir_all(thumb_dir(state));
+        state.worker.submit(crate::worker::Job::Faces);
+        Ok(())
+    })
+    .await
 }

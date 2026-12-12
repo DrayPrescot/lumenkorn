@@ -6,12 +6,12 @@
 //! „fehlend“ markiert statt gelöscht. Erst nach [`MISSING_GRACE`] nimmt
 //! [`forget_vanished`] sie ganz aus dem Katalog.
 
-use crate::LockExt;
 use crate::catalog::{Catalog, KnownImage, NewImage};
 use crate::error::{Error, Result};
 use crate::formats::{self, ImageKind};
 use crate::metadata;
 use crate::model::{ScanPhase, ScanProgress, ScanReport};
+use crate::{LockExt, RwLockExt};
 use lumenkorn_develop::{i18n::tr_s, tr};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -52,7 +52,7 @@ enum Action {
 static EXCLUDED: std::sync::RwLock<Vec<PathBuf>> = std::sync::RwLock::new(Vec::new());
 
 pub fn set_excluded_dirs(dirs: Vec<PathBuf>) {
-    *EXCLUDED.write().unwrap_or_else(|e| e.into_inner()) = dirs;
+    *EXCLUDED.write_locked() = dirs;
 }
 
 /// Unterordner in die Bibliothek aufnehmen? Ein Standard (Einstellungen) und
@@ -88,7 +88,7 @@ fn rule_key(p: &str) -> String {
 /// Regeln setzen: `default` für Ordner ohne eigene Einstellung, `folders`
 /// je Ordner (Pfad, einbeziehen).
 pub fn set_subfolder_rules(default: bool, folders: &[(String, bool)]) {
-    *SUBFOLDERS.write().unwrap_or_else(|e| e.into_inner()) = SubfolderRules {
+    *SUBFOLDERS.write_locked() = SubfolderRules {
         default,
         folders: folders.iter().map(|(p, v)| (rule_key(p), *v)).collect(),
     };
@@ -96,7 +96,7 @@ pub fn set_subfolder_rules(default: bool, folders: &[(String, bool)]) {
 
 /// Nimmt `dir` seine Unterordner in die Bibliothek auf?
 pub fn includes_subfolders(dir: &Path) -> bool {
-    let r = SUBFOLDERS.read().unwrap_or_else(|e| e.into_inner());
+    let r = SUBFOLDERS.read_locked();
     r.folders
         .get(&rule_key(&dir.to_string_lossy()))
         .copied()
@@ -113,11 +113,7 @@ fn hidden_by_rules(root: &Path, dir: &Path) -> bool {
 }
 
 pub fn is_excluded(p: &Path) -> bool {
-    EXCLUDED
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .any(|d| p.starts_with(d))
+    EXCLUDED.read_locked().iter().any(|d| p.starts_with(d))
 }
 
 /// Markierung in Export-Ordnern, die Lumenkorn selbst angelegt hat. Solche

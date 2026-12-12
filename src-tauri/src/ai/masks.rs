@@ -17,14 +17,22 @@ pub(super) fn segmentation_input(state: &AppState, id: i64) -> Result<image::Dyn
 }
 
 /// Wie [`segmentation_input`], mit eigener längster Kante.
+/// Das Foto unbearbeitet entwickelt als RGB8 (GPU wenn verfügbar), mindestens
+/// `edge` an der langen Kante, sofern das Original so groß ist.
 pub(super) fn segmentation_input_at(
     state: &AppState,
     id: i64,
     edge: u32,
 ) -> Result<image::DynamicImage, Error> {
-    let img = unedited(state, id, edge)?;
+    let src = crate::develop::load_proxy(state, id, edge as usize)?;
+    // Masken entstehen auf dem Bild, wie es angezeigt wird – mit oder ohne
+    // Objektivkorrektur
+    let p = DevelopParams {
+        lens_correction: crate::develop::lens_setting(state, id),
+        ..Default::default()
+    };
     Ok(image::DynamicImage::ImageRgb8(
-        lumenkorn_develop::output::to_rgb8(&img),
+        lumenkorn_develop::render_auto_rgb8(&src, &p, &lumenkorn_develop::RenderOptions::default()),
     ))
 }
 
@@ -42,7 +50,11 @@ pub(super) fn unedited(
         lens_correction: crate::develop::lens_setting(state, id),
         ..Default::default()
     };
-    Ok(lumenkorn_develop::render(&src, &p))
+    Ok(lumenkorn_develop::render_auto(
+        &src,
+        &p,
+        &lumenkorn_develop::RenderOptions::default(),
+    ))
 }
 
 pub(super) fn masks_needed(state: &AppState) -> Result<(), Error> {
@@ -122,6 +134,17 @@ pub(super) fn sam_embedding(
     sam: &Sam,
     id: i64,
 ) -> Result<Arc<SamEmbedding>, Error> {
+    sam_embedding_with(state, sam, id, None)
+}
+
+/// Wie [`sam_embedding`], nutzt aber eine bereits gerenderte Eingabe (`pre`),
+/// damit `mask_animal` das Foto nicht zweimal hintereinander entwickelt.
+pub(super) fn sam_embedding_with(
+    state: &AppState,
+    sam: &Sam,
+    id: i64,
+    pre: Option<&image::DynamicImage>,
+) -> Result<Arc<SamEmbedding>, Error> {
     let key = (id, crate::develop::lens_setting(state, id));
     if let Some((cached, e)) = state.ai.sam_embedding.locked().as_ref()
         && *cached == key
@@ -130,9 +153,16 @@ pub(super) fn sam_embedding(
     }
     let t = std::time::Instant::now();
     // Erst das Foto laden (RAW-Dekodierung): Bricht das ab, ist es kein KI-Absturz
-    let input = segmentation_input(state, id)?;
+    let owned;
+    let input = match pre {
+        Some(img) => img,
+        None => {
+            owned = segmentation_input(state, id)?;
+            &owned
+        }
+    };
     let _g = analysis_guard(state, "Segment Anything");
-    let e = Arc::new(sam.embed(&input).map_err(err)?);
+    let e = Arc::new(sam.embed(input).map_err(err)?);
     log::info!("SAM-Embedding für Bild {id} in {:.2?}", t.elapsed());
     *state.ai.sam_embedding.locked() = Some((key, e.clone()));
     Ok(e)
@@ -317,8 +347,8 @@ pub async fn mask_animal(
     blocking(app, move |state| {
         let owl = owl_model(state)?;
         let sam = sam_model(state)?;
-        let emb = sam_embedding(state, &sam, id)?;
         let input = segmentation_input(state, id)?;
+        let emb = sam_embedding_with(state, &sam, id, Some(&input))?;
         let t = std::time::Instant::now();
         let _g = analysis_guard(state, tr_s("Tiere", "Animals"));
         let (key, mut cache) = take_detect_cache(state, id);

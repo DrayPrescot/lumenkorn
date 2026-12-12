@@ -17,7 +17,12 @@ use std::io::{BufRead, Read, Seek};
 /// So viele Felder darf ein EXIF-Block haben
 const MAX_FIELDS: usize = 20_000;
 /// Eine TIFF-Datei wird für EXIF ganz gelesen (die Einträge können überall
-/// liegen) – eine größere bleibt ohne EXIF, statt den Speicher zu füllen.
+/// Größter TIFF-Dateikopf, der zuerst gelesen wird (1 MiB): Bei praktisch allen
+/// Kameras liegen IFD0, ExifIFD und GPSIFD in diesem Bereich, sodass RAWs
+/// (20–100 MB) beim Scannen nicht vollständig in den RAM geladen werden müssen.
+pub(crate) const TIFF_HEAD_BYTES: usize = 1 << 20;
+/// Größte TIFF-Datei, die im Rückfall (IFD hinter dem ersten MiB) überhaupt
+/// vollständig eingelesen wird – eine größere bleibt ohne EXIF.
 const MAX_TIFF_BYTES: u64 = 1 << 30;
 /// Größter EXIF-Block in PNG und WebP (dort begrenzt das Format ihn nicht)
 const MAX_CHUNK_BYTES: u32 = 16 << 20;
@@ -67,8 +72,43 @@ enum Block {
 /// Rest der Datei, höchstens [`MAX_TIFF_BYTES`]
 pub(crate) fn read_limited<R: Read>(r: &mut R) -> Option<Vec<u8>> {
     let mut buf = Vec::new();
-    r.take(MAX_TIFF_BYTES + 1).read_to_end(&mut buf).ok()?;
-    (buf.len() as u64 <= MAX_TIFF_BYTES).then_some(buf)
+    read_rest_limited(r, &mut buf).then_some(buf)
+}
+
+/// Hängt den Rest von `r` an `buf` an, solange die Gesamtgröße unter
+/// [`MAX_TIFF_BYTES`] bleibt. Liefert `false` bei Überschreitung oder Lesefehler.
+pub(crate) fn read_rest_limited<R: Read>(r: &mut R, buf: &mut Vec<u8>) -> bool {
+    let Some(room) = MAX_TIFF_BYTES.checked_sub(buf.len() as u64) else {
+        return false;
+    };
+    if r.take(room + 1).read_to_end(buf).is_err() {
+        return false;
+    }
+    buf.len() as u64 <= MAX_TIFF_BYTES
+}
+
+/// Prüft, ob IFD0, ExifIFD, GPSIFD oder für Metadaten relevante Werte hinter
+/// das Ende des gelesenen Dateikopfs `d` zeigen. Bei unplausibel vielen Feldern
+/// (`Stop::TooMany`) wird `false` geliefert, damit kaputte Dateien keinen
+/// Voll-Lesevorgang auslösen.
+pub(crate) fn tiff_needs_more(d: &[u8]) -> bool {
+    let le = match d.get(0..4) {
+        Some(b"II*\0") => true,
+        Some(b"MM\0*") => false,
+        _ => return false,
+    };
+    let t = Tiff { d, le };
+    let Some(ifd0) = t.u32_at(4) else {
+        return false;
+    };
+    if ifd0 == 0 {
+        return false;
+    }
+    let mut total = 0;
+    matches!(
+        t.check_complete(ifd0 as usize, Ctx::Tiff, &mut total),
+        Err(Stop::Broken)
+    )
 }
 
 fn read_byte<R: Read>(r: &mut R) -> Option<u8> {
@@ -244,6 +284,62 @@ impl Tiff<'_> {
         self.u32_at(ofs + 2 + n * 12).ok_or(Stop::Broken)
     }
 
+    /// Prüft, ob ein IFD samt Exif-/GPS-Kindern und den für Metadaten gelesenen
+    /// Werten vollständig innerhalb von `self.d` liegt.
+    fn check_complete(&self, ofs: usize, ctx: Ctx, total: &mut usize) -> Result<(), Stop> {
+        let n = usize::from(self.u16_at(ofs).ok_or(Stop::Broken)?);
+        for i in 0..n {
+            let e = ofs
+                .checked_add(2)
+                .and_then(|v| v.checked_add(i.checked_mul(12)?))
+                .ok_or(Stop::Broken)?;
+            let tag = self.u16_at(e).ok_or(Stop::Broken)?;
+            *total += 1;
+            if *total > MAX_FIELDS {
+                return Err(Stop::TooMany);
+            }
+            match (ctx, tag) {
+                (Ctx::Tiff, 0x8769) => {
+                    let target = self.pointer(e)?;
+                    self.check_complete(target, Ctx::Exif, total)?;
+                }
+                (Ctx::Tiff, 0x8825) => {
+                    let target = self.pointer(e)?;
+                    self.check_complete(target, Ctx::Other, total)?;
+                }
+                _ => {
+                    if needs_value(ctx, tag) {
+                        self.check_value_present(e)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Liegt der ausgelagerte Wert (> 4 Byte) eines Eintrags vollständig in `self.d`?
+    fn check_value_present(&self, e: usize) -> Result<(), Stop> {
+        let typ = self.u16_at(e + 2).ok_or(Stop::Broken)?;
+        let count = self.u32_at(e + 4).ok_or(Stop::Broken)? as usize;
+        let elem = match typ {
+            1 | 2 | 6 | 7 => 1usize,
+            3 | 8 => 2,
+            4 | 9 | 11 => 4,
+            5 | 10 | 12 => 8,
+            _ => return Ok(()),
+        };
+        let bytes = elem.checked_mul(count).ok_or(Stop::TooMany)?;
+        if bytes <= 4 {
+            return Ok(());
+        }
+        let ofs = self.u32_at(e + 8).ok_or(Stop::Broken)? as usize;
+        let end = ofs.checked_add(bytes).ok_or(Stop::Broken)?;
+        if end > self.d.len() {
+            return Err(Stop::Broken);
+        }
+        Ok(())
+    }
+
     /// Ziel eines Zeigers, gelesen wie im Parser. Laut Norm ist ein Zeiger genau
     /// ein LONG; alles außer den einfachen Fällen wird nicht weiterverfolgt und
     /// gilt als unbrauchbar, sonst zählte dieser Weg anders als der Parser.
@@ -256,6 +352,20 @@ impl Tiff<'_> {
             _ => return Err(Stop::TooMany),
         }
         .ok_or(Stop::Broken)
+    }
+}
+
+/// Tags, deren ausgelagerte Werte (> 4 Byte) `metadata.rs` tatsächlich liest.
+/// Große Pixel-/Strip-/MakerNote-Blöcke werden bewusst ausgespart, damit ein
+/// normales RAW nie über den 1-MiB-Kopf hinaus gelesen wird.
+fn needs_value(ctx: Ctx, tag: u16) -> bool {
+    match ctx {
+        Ctx::Tiff => matches!(tag, 0x0100 | 0x0101 | 0x010F | 0x0110 | 0x0112 | 0x0132),
+        Ctx::Exif => matches!(
+            tag,
+            0x829A | 0x829D | 0x8827 | 0x9003 | 0x920A | 0xA002 | 0xA003 | 0xA434
+        ),
+        Ctx::Other => matches!(tag, 0x0001..=0x0004),
     }
 }
 

@@ -1,7 +1,7 @@
 # Veröffentlicht ein lokal gebautes Lumenkorn-Release auf GitHub.
 # Aufruf: python tools/publish_release.py . <Version>  (nach tools/release_local.mjs)
 # Der Zugang kommt aus `git credential fill` und wird nie ausgegeben.
-import json, subprocess, sys, time, urllib.request, urllib.error, pathlib
+import json, subprocess, sys, time, urllib.parse, urllib.request, urllib.error, pathlib
 
 repo_dir = pathlib.Path(sys.argv[1])
 version = sys.argv[2]
@@ -23,7 +23,7 @@ def call(method, url, data=None, ctype="application/json"):
         "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28", "Content-Type": ctype, "User-Agent": "lumenkorn-release"})
     try:
-        with urllib.request.urlopen(req) as r:
+        with urllib.request.urlopen(req, timeout=120) as r:
             raw = r.read()
             return json.loads(raw) if raw else None
     except urllib.error.HTTPError as e:
@@ -61,7 +61,7 @@ print(f"Entwurf angelegt (id {rel['id']})")
 upload = rel["upload_url"].split("{")[0]
 for f in files:
     ctype = "application/json" if f.suffix == ".json" else "application/octet-stream"
-    a = call("POST", f"{upload}?name={f.name}", f.read_bytes(), ctype)
+    a = call("POST", f"{upload}?name={urllib.parse.quote(f.name)}", f.read_bytes(), ctype)
     print(f"  hochgeladen: {a['name']} ({a['size']} Bytes)")
 # 3. Veröffentlichen (legt den Tag an)
 started = time.time()

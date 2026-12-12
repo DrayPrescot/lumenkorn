@@ -61,6 +61,36 @@ pub mod wb;
 
 pub use error::{Error, Result};
 
+/// Sperren ohne Abbruch bei einer „vergifteten“ Sperre. Stürzt ein Auftrag ab,
+/// während er eine Sperre hält, bleibt der Zustand nutzbar (z. B. Caches oder
+/// SQLite-Verbindungen mit zurückgerollter Transaktion) statt bis zum Neustart
+/// jeden weiteren Zugriff abstürzen zu lassen.
+pub trait LockExt<T> {
+    fn locked(&self) -> std::sync::MutexGuard<'_, T>;
+}
+
+impl<T> LockExt<T> for std::sync::Mutex<T> {
+    fn locked(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Gegenstück zu [`LockExt`] für [`std::sync::RwLock`].
+pub trait RwLockExt<T> {
+    fn read_locked(&self) -> std::sync::RwLockReadGuard<'_, T>;
+    fn write_locked(&self) -> std::sync::RwLockWriteGuard<'_, T>;
+}
+
+impl<T> RwLockExt<T> for std::sync::RwLock<T> {
+    fn read_locked(&self) -> std::sync::RwLockReadGuard<'_, T> {
+        self.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write_locked(&self) -> std::sync::RwLockWriteGuard<'_, T> {
+        self.write().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 /// Zwischenspeicher bis zu dieser Größe (Pixel, ~12,6 MP) gelten als „klein“
 /// (Vorschau, Thumbnails) und überleben [`release_large_caches`].
 pub(crate) const LARGE_PIXELS: usize = 12 << 20;

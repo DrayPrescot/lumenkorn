@@ -72,6 +72,7 @@ pub fn finish(app: &AppHandle) {
 #[cfg(windows)]
 fn terminate() -> ! {
     use std::ffi::c_void;
+    #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentProcess() -> *mut c_void;
         fn TerminateProcess(process: *mut c_void, exit_code: u32) -> i32;

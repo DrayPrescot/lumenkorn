@@ -32,3 +32,6 @@ name = "scan"
 
 [[example]]
 name = "style_probe"
+
+[lints]
+workspace = true

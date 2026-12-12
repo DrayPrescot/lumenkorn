@@ -9,7 +9,7 @@ import { api, listen, type AiSettings, type AiStatus, type Person, type PersonGr
 
 class Library {
   roots = $state<Root[]>([]);
-  trees = $state<Record<number, FolderNode>>({});
+  trees = $state.raw<Record<number, FolderNode>>({});
   projects = $state<Project[]>([]);
 
   scope = $state<Scope>({ type: "all" });
@@ -791,11 +791,6 @@ class Library {
     return this.images.filter(isRejected);
   }
 
-  /**
-   * Umschalt+X: ablehnen (ohne Umschalten) und zum nächsten Bild springen.
-   * Im Vergleich weiter zum nächsten verglichenen Bild, im Raster mit
-   * Mehrfachauswahl hinter das letzte ausgewählte Bild.
-   */
   /** Fotos `ids` als abgelehnt markieren (Aussortier-Assistent). `false`: Das
    *  Speichern ist gescheitert (schon gemeldet, Liste neu geladen). */
   async rejectIds(ids: number[]): Promise<boolean> {
@@ -813,6 +808,11 @@ class Library {
   /** Offener Aussortier-Assistent */
   cull = $state<{ scope: Scope; title: string } | null>(null);
 
+  /**
+   * Umschalt+X: ablehnen (ohne Umschalten) und zum nächsten Bild springen.
+   * Im Vergleich weiter zum nächsten verglichenen Bild, im Raster mit
+   * Mehrfachauswahl hinter das letzte ausgewählte Bild.
+   */
   async rejectAndAdvance() {
     const ids = this.#rateTargets();
     if (!ids.length) return;
@@ -986,8 +986,6 @@ class Library {
     }
   }
 
-  /** Person umbenennen (z. B. „Max“ → „Max Mustermann“). Gibt es den Namen
-   *  schon bei einer anderen Person, werden beide nach Rückfrage zusammengeführt. */
   /** Benennt eine Person bzw. Gruppe um. Gibt es den Namen schon, wird sie
    *  dieser Person zugeordnet (bei benannten Personen erst nach Rückfrage).
    *  Liefert die ID der Person, die danach die Gesichter hat, sonst `null`. */
@@ -1307,8 +1305,13 @@ export const lib = new Library();
 
 function loadCollapsed(): Record<string, boolean> {
   try {
-    const v = JSON.parse(localStorage.getItem("lumenkorn.sidebar.collapsed") ?? "{}");
-    return v && typeof v === "object" ? v : {};
+    const v: unknown = JSON.parse(localStorage.getItem("lumenkorn.sidebar.collapsed") ?? "{}");
+    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+    const out: Record<string, boolean> = {};
+    for (const [k, val] of Object.entries(v)) {
+      if (typeof val === "boolean") out[k] = val;
+    }
+    return out;
   } catch {
     return {};
   }

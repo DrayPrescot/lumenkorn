@@ -24,21 +24,30 @@ export function preloadFull(ids: number[]) {
     const img = new Image();
     images.set(url, img);
     queue = queue.then(async () => {
-      if (!images.has(url)) return;
+      if (images.get(url) !== img) return;
       img.src = url;
       try {
         await img.decode();
-        fullReady.add(url);
+        // Nur eintragen, wenn das Bild während des Dekodierens nicht verdrängt wurde
+        if (images.get(url) === img) fullReady.add(url);
       } catch {
-        images.delete(url);
+        if (images.get(url) === img) images.delete(url);
       }
     });
   }
   const want = new Set(ids.map(fullUrl));
-  for (const url of [...images.keys()]) {
+  for (const [url, img] of [...images.entries()]) {
     if (images.size <= KEEP) break;
     if (want.has(url)) continue;
+    img.src = "";
     images.delete(url);
     fullReady.delete(url);
   }
+}
+
+/** Alle vorab geladenen Vollbilder freigeben (z. B. beim Beenden der Diashow). */
+export function clearFull() {
+  for (const img of images.values()) img.src = "";
+  images.clear();
+  fullReady.clear();
 }

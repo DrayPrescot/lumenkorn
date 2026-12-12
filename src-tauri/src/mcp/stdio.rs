@@ -15,6 +15,7 @@ pub fn run_stdio() {
     let mut out = std::io::stdout();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(600)))
+        .max_redirects(0)
         .http_status_as_error(false)
         .build()
         .into();

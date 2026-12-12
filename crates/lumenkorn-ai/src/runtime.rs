@@ -101,6 +101,9 @@ fn preload_companions(lib: &Path) {
     ] {
         let p = dir.join(name);
         if p.is_file() {
+            // SAFETY: Die Begleit-DLLs stammen aus dem eigenen, beim Download per
+            // SHA-256 geprüften Laufzeitordner. `mem::forget` hält das Handle bis
+            // zum Prozessende offen, damit ONNX Runtime sie im Speicher findet.
             match unsafe { libloading::Library::new(&p) } {
                 Ok(l) => std::mem::forget(l),
                 Err(e) => log::warn!("{} nicht geladen: {e}", p.display()),

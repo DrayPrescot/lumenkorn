@@ -129,7 +129,11 @@
   }
 
   onMount(async () => {
-    platform = (await api.appInfo()).platform;
+    try {
+      platform = (await api.appInfo()).platform;
+    } catch {
+      platform = "";
+    }
   });
 
   // Auf Android gibt es keinen Ordnerdialog mit echten Dateipfaden.

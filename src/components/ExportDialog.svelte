@@ -89,16 +89,19 @@
   async function runBake() {
     if (baking || !bakeSummary?.ready) return;
     baking = true;
-    // Das Entwickeln verlassen: Seine Bearbeitung und ihr Verlauf gehören zur
-    // alten Datei und dürfen danach nicht wieder gespeichert werden
-    if (lib.mode === "develop") {
-      await dev.flush();
-      lib.mode = "library";
-      lib.view = "loupe";
+    try {
+      // Das Entwickeln verlassen: Seine Bearbeitung und ihr Verlauf gehören zur
+      // alten Datei und dürfen danach nicht wieder gespeichert werden
+      if (lib.mode === "develop") {
+        await dev.flush();
+        lib.mode = "library";
+        lib.view = "loupe";
+      }
+      const started = await originals.bake(ids);
+      if (started) onclose();
+    } finally {
+      baking = false;
     }
-    const started = await originals.bake(ids);
-    baking = false;
-    if (started) onclose();
   }
 
   async function start() {
@@ -129,12 +132,12 @@
 
 <div class="backdrop" role="presentation" onclick={onclose}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-  <form
-    bind:this={form}
-    class="dialog"
-    onclick={(e) => e.stopPropagation()}
-    onsubmit={(e) => { e.preventDefault(); start(); }}
-  >
+  <div class="dialog" role="dialog" aria-modal="true" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+    <form
+      bind:this={form}
+      style="display: contents"
+      onsubmit={(e) => { e.preventDefault(); start(); }}
+    >
     <h3>
       {bake
         ? t(ids.length === 1 ? "Bearbeitung von {n} Foto ins Original übernehmen" : "Bearbeitung von {n} Fotos ins Original übernehmen", { n: ids.length })
@@ -263,7 +266,8 @@
         <button type="submit" class="btn primary" disabled={!formats.length}>{t("Exportieren")}</button>
       </div>
     {/if}
-  </form>
+    </form>
+  </div>
 </div>
 
 {#if pathDialog}

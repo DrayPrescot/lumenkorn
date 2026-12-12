@@ -12,6 +12,7 @@
 use crate::clip::{Clip, dot};
 use crate::error::{Error, Result};
 use crate::tagger::TagSuggestion;
+use lumenkorn_develop::RwLockExt;
 
 /// Name der Gruppe in den Vorschlägen
 const GROUP: &str = "Tier";
@@ -948,10 +949,7 @@ static SEARCH_NAMES: std::sync::RwLock<Option<std::collections::HashMap<String, 
 
 /// Ist die große Liste schon für die Suche bekannt?
 pub fn search_names_loaded() -> bool {
-    SEARCH_NAMES
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_some()
+    SEARCH_NAMES.read_locked().is_some()
 }
 
 fn set_search_names(t: &BioTaxonomy) {
@@ -961,7 +959,7 @@ fn set_search_names(t: &BioTaxonomy) {
         m.entry(n.de.to_lowercase()).or_insert((n.en.clone(), true));
         m.insert(n.en.to_lowercase(), (n.en.clone(), false));
     }
-    *SEARCH_NAMES.write().unwrap_or_else(|e| e.into_inner()) = Some(m);
+    *SEARCH_NAMES.write_locked() = Some(m);
 }
 
 /// BioCLIP 2 (Bildteil): spezialisiert auf Tiere und Pflanzen, trifft Arten
@@ -1147,7 +1145,7 @@ pub fn phrase_for(word: &str, english_ui: bool) -> Option<String> {
     {
         return Some(t.phrase.to_string());
     }
-    let g = SEARCH_NAMES.read().unwrap_or_else(|e| e.into_inner());
+    let g = SEARCH_NAMES.read_locked();
     let (en, german) = g.as_ref()?.get(word)?;
     (!*german || !english_ui).then(|| format!("a {}", en.to_lowercase()))
 }

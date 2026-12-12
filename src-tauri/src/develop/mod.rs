@@ -242,7 +242,7 @@ pub(crate) fn load_proxy(state: &AppState, id: i64, max_edge: usize) -> Result<A
         }
     };
     let loaded = {
-        let _loading = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _loading = lock.locked();
         load_proxy_locked(state, id, max_edge)
     };
     // Eintrag aufräumen; Wartende halten ihre Sperre über den eigenen Arc
@@ -294,11 +294,7 @@ fn load_full(state: &AppState, id: i64, max_edge: usize) -> Result<Arc<Source>, 
     }
     // Laden ohne `full` zu halten; gleichzeitige Anfragen warten hier und
     // nehmen dann das Ergebnis des ersten
-    let _loading = state
-        .develop
-        .full_loading
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _loading = state.develop.full_loading.locked();
     if let Some(s) = cached_full(state, id, max_edge) {
         return Ok(s);
     }

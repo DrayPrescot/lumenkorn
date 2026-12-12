@@ -83,50 +83,54 @@ pub struct SuperresPlan {
 }
 
 /// Plant die Vergrößerung der Fotos `ids` anhand von Katalog und Bearbeitung
-#[tauri::command(async)]
-pub fn superres_plan(state: State<AppState>, ids: Vec<i64>) -> Result<Vec<SuperresPlan>, Error> {
+#[tauri::command]
+pub async fn superres_plan(app: AppHandle, ids: Vec<i64>) -> Result<Vec<SuperresPlan>, Error> {
     if ids.len() > MAX_PHOTOS {
         return Err(Error::Invalid(tr!(
             "Bitte 1 bis {MAX_PHOTOS} Fotos auswählen.",
             "Please select 1 to {MAX_PHOTOS} photos."
         )));
     }
-    let cat = state.catalog.locked();
-    let mut out = Vec::with_capacity(ids.len());
-    for id in ids {
-        let dims = cat
-            .image(id)
-            .ok()
-            .and_then(|d| Some((d.width?, d.height?)))
-            .filter(|&(w, h)| w > 0 && h > 0)
-            .map(|(w, h)| (w as usize, h as usize));
-        let params = cat.develop_params(id).unwrap_or_default();
-        out.push(match dims {
-            Some((w, h)) => {
-                let p = superres::plan(w, h, &params);
-                SuperresPlan {
-                    id,
-                    before: Some(p.before),
-                    after: Some(p.after),
-                    input_pixels: Some(p.input_pixels),
-                    cropped: p.window.is_some(),
-                    perspective: p.perspective,
-                    too_large: w * h > superres::MAX_SOURCE_PIXELS
-                        || p.input_pixels > superres::MAX_INPUT_PIXELS,
-                }
+    crate::blocking(app, move |state| {
+        crate::read_catalog(state, |cat| {
+            let mut out = Vec::with_capacity(ids.len());
+            for &id in &ids {
+                let dims = cat
+                    .image(id)
+                    .ok()
+                    .and_then(|d| Some((d.width?, d.height?)))
+                    .filter(|&(w, h)| w > 0 && h > 0)
+                    .map(|(w, h)| (w as usize, h as usize));
+                let params = cat.develop_params(id).unwrap_or_default();
+                out.push(match dims {
+                    Some((w, h)) => {
+                        let p = superres::plan(w, h, &params);
+                        SuperresPlan {
+                            id,
+                            before: Some(p.before),
+                            after: Some(p.after),
+                            input_pixels: Some(p.input_pixels),
+                            cropped: p.window.is_some(),
+                            perspective: p.perspective,
+                            too_large: w * h > superres::MAX_SOURCE_PIXELS
+                                || p.input_pixels > superres::MAX_INPUT_PIXELS,
+                        }
+                    }
+                    None => SuperresPlan {
+                        id,
+                        before: None,
+                        after: None,
+                        input_pixels: None,
+                        cropped: false,
+                        perspective: false,
+                        too_large: false,
+                    },
+                });
             }
-            None => SuperresPlan {
-                id,
-                before: None,
-                after: None,
-                input_pixels: None,
-                cropped: false,
-                perspective: false,
-                too_large: false,
-            },
-        });
-    }
-    Ok(out)
+            Ok(out)
+        })
+    })
+    .await
 }
 
 /// Vergrößert die Fotos `ids` nacheinander im Hintergrund.

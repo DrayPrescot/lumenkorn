@@ -2,9 +2,9 @@
 // pipeline.rs (CPU). Jede Änderung dort muss hier nachgezogen werden; der Test
 // `gpu_matches_cpu` vergleicht beide Wege Pixel für Pixel.
 //
-// Die festen Zahlen der Formeln (SIG_WHITE, HSL_CENTERS, SHARPEN_GAIN …) sind
-// hier nicht definiert: `gpu::shader_source` stellt sie aus pipeline.rs und
-// color.rs als WGSL-Konstanten voran.
+// Die festen Zahlen der Formeln (SIG_WHITE, HSL_CENTERS, SHARPEN_GAIN …) und
+// die Flag-Bits (F_RAW … F_RELIGHT) sind hier nicht definiert: `gpu::shader`
+// stellt sie aus Rust als WGSL-Konstanten voran.
 //
 // Bilder liegen als array<vec4<f32>> (RGB + ungenutzt), Helligkeit, Masken und
 // Karten als array<f32>. Jeder Durchlauf bekommt eigene Parameter über einen
@@ -34,14 +34,6 @@ struct U {
     // Weißabgleich des ganzen Bildes (pipeline::global_white_balance), je Zeile xyz
     wbm: array<vec4<f32>, 3>,
 };
-
-const F_RAW: u32 = 1u;
-const F_DENOISE: u32 = 2u;
-const F_BASE: u32 = 4u;
-const F_DETAIL: u32 = 8u;
-const F_PACK: u32 = 16u;
-const F_WARP: u32 = 32u;
-const F_RELIGHT: u32 = 64u;
 
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> ina: array<vec4<f32>>;
@@ -510,13 +502,17 @@ fn dehaze_pass(@builtin(global_invocation_id) id: vec3<u32>) {
     outa[i] = vec4<f32>(fit_gamut(vec3<f32>(yn) + (c - vec3<f32>(y)) * k, yn), 1.0);
 }
 
-// Tonwerte: outa = Bild (in place), fa = Helligkeit, fb = grobe Karte (mw×mh),
-// fc = feine Karte (dw×dh)
+// Tonwerte: outa = Bild (in place), fa = Helligkeit (nur wenn F_BASE/F_DETAIL),
+// fb = grobe Karte (mw×mh), fc = feine Karte (dw×dh)
 @compute @workgroup_size(16, 16)
 fn tone(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= u.w || id.y >= u.h) { return; }
     let i = id.y * u.w + id.x;
-    let y0 = fa[i];
+    let c = outa[i].xyz;
+    var y0 = luma(c);
+    if ((u.flags & (F_BASE | F_DETAIL)) != 0u) {
+        y0 = fa[i];
+    }
     var v = y0;
     if ((u.flags & F_BASE) != 0u) {
         let b = sample_map(0u, u.mw, u.mh, id.x, id.y);
@@ -544,7 +540,7 @@ fn tone(@builtin(global_invocation_id) id: vec3<u32>) {
         let mid = MID_WEIGHT_K * v * (1.0 - v);
         v += u.clarity * CLARITY_GAIN * (y0 - d) * mid;
     }
-    outa[i] = vec4<f32>(apply_luma(outa[i].xyz, y0, clamp(v, 0.0, 1.0)), 1.0);
+    outa[i] = vec4<f32>(apply_luma(c, y0, clamp(v, 0.0, 1.0)), 1.0);
 }
 
 // Dynamik und Sättigung, in place
@@ -740,19 +736,22 @@ fn bicubic(sx: f32, sy: f32) -> vec3<f32> {
     let wx = cubic_w(sx - f32(x0));
     let wy = cubic_w(sy - f32(y0));
     var out = vec3<f32>(0.0);
+    var lo = vec3<f32>(1e30);
+    var hi = vec3<f32>(-1e30);
     for (var j = 0; j < 4; j = j + 1) {
         var row = vec3<f32>(0.0);
         let yy = clampi(y0 + j - 1, u.oh);
         for (var i = 0; i < 4; i = i + 1) {
-            row = row + wx[i] * oriented(clampi(x0 + i - 1, u.ow), yy);
+            let s = oriented(clampi(x0 + i - 1, u.ow), yy);
+            row = row + wx[i] * s;
+            if ((i == 1 || i == 2) && (j == 1 || j == 2)) {
+                lo = min(lo, s);
+                hi = max(hi, s);
+            }
         }
         out = out + wy[j] * row;
     }
-    let a = oriented(clampi(x0, u.ow), clampi(y0, u.oh));
-    let b = oriented(clampi(x0 + 1, u.ow), clampi(y0, u.oh));
-    let c = oriented(clampi(x0, u.ow), clampi(y0 + 1, u.oh));
-    let d = oriented(clampi(x0 + 1, u.ow), clampi(y0 + 1, u.oh));
-    return clamp(out, min(min(a, b), min(c, d)), max(max(a, b), max(c, d)));
+    return clamp(out, lo, hi);
 }
 
 // Geometrie: drehen, spiegeln, gerade richten, Perspektive, zuschneiden. ina = Bild,

@@ -25,6 +25,7 @@ use crate::segment::{Sam, SamEmbedding};
 use crate::tokenizer::ClipTokenizer;
 use image::imageops::FilterType;
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
+use lumenkorn_develop::LockExt;
 use lumenkorn_develop::{i18n::tr_s, tr};
 use ort::value::Tensor;
 use rayon::prelude::*;
@@ -260,18 +261,14 @@ impl Owl {
             }
             Ok((patches, logits.to_vec(), boxes.to_vec()))
         };
-        let model = self
-            .session
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let model = self.session.locked().clone();
         let (patches, logits, boxes) = match run(&model) {
             // Das Modell braucht rund 3 GB Grafikspeicher; fehlt der, scheitert
             // erst der Lauf und nicht schon das Laden
             Err(e) if model.on_gpu() => {
                 let cpu = Arc::new(crate::accel::reopen_on_cpu(&self.path, &e.to_string())?);
                 let r = run(&cpu)?;
-                *self.session.lock().unwrap_or_else(|e| e.into_inner()) = cpu;
+                *self.session.locked() = cpu;
                 r
             }
             other => other?,

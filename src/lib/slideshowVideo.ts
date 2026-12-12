@@ -3,17 +3,7 @@
 // von Windows bzw. der Grafikkarte), die Musik als AAC. Mediabunny verpackt
 // beides in MP4 und gibt die Daten stückweise mit ihrer Dateiposition aus.
 
-import {
-  AudioBufferSource,
-  CanvasSource,
-  Mp4OutputFormat,
-  Output,
-  QUALITY_HIGH,
-  StreamTarget,
-  canEncodeAudio,
-  canEncodeVideo,
-  type StreamTargetChunk,
-} from "mediabunny";
+import type { StreamTargetChunk } from "mediabunny";
 import { imageUrl } from "./api";
 import type { AlbumCandidate } from "./album";
 import { clipGain, fontCss, frameAt, slideAt, timeline, type AudioClip, type Frame, type SlideshowState, type SlideTextStyle } from "./slideshow";
@@ -39,6 +29,7 @@ export const VIDEO_CODECS: Record<VideoCodecKey, string> = {
 
 /** Welche Codecs dieses System in der Größe kodieren kann */
 export async function encodableCodecs(size: VideoSize): Promise<Set<VideoCodecKey>> {
+  const { canEncodeVideo, QUALITY_HIGH } = await import("mediabunny");
   const [width, height] = VIDEO_SIZES[size];
   const out = new Set<VideoCodecKey>();
   for (const c of Object.keys(VIDEO_CODECS) as VideoCodecKey[]) {
@@ -266,6 +257,8 @@ export async function renderVideo(
   const frames = Math.ceil(tl.total * VIDEO_FPS);
   if (!frames) throw t("Die Diashow ist leer.");
 
+  const { AudioBufferSource, CanvasSource, Mp4OutputFormat, Output, QUALITY_HIGH, StreamTarget, canEncodeAudio, canEncodeVideo } =
+    await import("mediabunny");
   if (!(await canEncodeVideo(codec, { width: w, height: h, bitrate: QUALITY_HIGH }).catch(() => false)))
     throw t("Dieses System kann {codec} in dieser Größe nicht kodieren.", { codec: VIDEO_CODECS[codec] });
 
@@ -305,12 +298,18 @@ export async function renderVideo(
 
   const images = new Map<number, ImageBitmap>();
   const pending = new Map<number, Promise<ImageBitmap | null>>();
+  let done = false;
   const need = (id: number) => {
     if (images.has(id) || pending.has(id)) return;
     pending.set(
       id,
       loadImage(id, version(id), byId.get(id)?.aspect ?? 1.5, h * 2).then((b) => {
         pending.delete(id);
+        // Verspätet eintreffendes Bitmap nach Ende/Abbruch sofort freigeben
+        if (done) {
+          b?.close();
+          return null;
+        }
         if (b) images.set(id, b);
         return b;
       }),
@@ -350,6 +349,10 @@ export async function renderVideo(
     await output.cancel().catch(() => {});
     throw e;
   } finally {
+    done = true;
     for (const b of images.values()) b.close();
+    images.clear();
+    canvas.width = 0;
+    canvas.height = 0;
   }
 }

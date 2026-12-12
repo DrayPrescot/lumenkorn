@@ -233,9 +233,12 @@ fn dec(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
+        // Über Bytes statt &s[..]: Ein `%` vor einem Mehrbyte-Zeichen läge
+        // sonst mitten in einem UTF-8-Zeichen und würde panicken.
         if b[i] == b'%'
             && i + 2 < b.len()
-            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            && let Ok(hex) = std::str::from_utf8(&b[i + 1..i + 3])
+            && let Ok(v) = u8::from_str_radix(hex, 16)
         {
             out.push(v);
             i += 3;
@@ -335,6 +338,10 @@ fn agent() -> &'static ureq::Agent {
             .timeout_connect(Some(Duration::from_secs(10)))
             // Große Dateien dürfen dauern; hängt die Verbindung, greift dies
             .timeout_recv_response(Some(Duration::from_secs(120)))
+            // Weiterleitungen nie blind folgen: Sonst könnte ein Server
+            // Anmeldung, Abfragen oder Zugangsdaten an andere Hosts / ins
+            // eigene Netz (SSRF) oder auf http zurück umlenken.
+            .max_redirects(0)
             .http_status_as_error(false)
             .allow_non_standard_methods(true)
             .build()
@@ -526,7 +533,7 @@ impl Conn {
         let existing = public_share(&list);
         let Some(o) = want else {
             if let Some((id, _)) = existing {
-                self.ocs("DELETE", &format!("{api}/{id}"), &[])?;
+                self.ocs("DELETE", &format!("{api}/{}", enc(&id)), &[])?;
             }
             return Ok(None);
         };
@@ -537,6 +544,7 @@ impl Conn {
                 // Einzeln setzen: Nextcloud nimmt je Aufruf eine Änderung. Nur was
                 // angegeben ist: Ein leerer Wert nähme dem Link Passwort bzw.
                 // Ablaufdatum, und der Dialog kennt die bisherigen nicht.
+                let id = enc(&id);
                 if !pw.is_empty() {
                     self.ocs("PUT", &format!("{api}/{id}"), &[("password", pw)])?;
                 }
@@ -647,13 +655,22 @@ fn http_date(s: &str) -> Option<i64> {
 /// Öffentlicher Link (share_type 3) in einer Share-Liste: (ID, Adresse)
 fn public_share(list: &serde_json::Value) -> Option<(String, String)> {
     list.as_array()?.iter().find_map(|s| {
-        (s["share_type"].as_i64() == Some(3)).then(|| {
-            let id = match &s["id"] {
-                serde_json::Value::String(v) => v.clone(),
-                v => v.to_string(),
-            };
-            (id, s["url"].as_str().unwrap_or_default().to_string())
-        })
+        if s["share_type"].as_i64() != Some(3) {
+            return None;
+        }
+        let id = match &s["id"] {
+            serde_json::Value::String(v) => v.clone(),
+            v => v.to_string(),
+        };
+        // Nextcloud-Share-IDs sind alphanumerisch (meist Zahlen); Pfadteile ablehnen
+        if id.is_empty()
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return None;
+        }
+        Some((id, s["url"].as_str().unwrap_or_default().to_string()))
     })
 }
 
@@ -700,11 +717,7 @@ pub async fn nc_login_start(app: AppHandle, server: String) -> Result<(), Error>
     let attempt = LOGIN.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || -> Result<(), Error> {
         let url = format!("{server}/index.php/login/v2");
-        let mut resp = agent()
-            .post(&url)
-            .header("Content-Length", "0")
-            .send_empty()
-            .map_err(net_err)?;
+        let mut resp = post_same_server(&server, &url, None, "").map_err(PostError::into_error)?;
         let text = resp.body_mut().read_to_string().unwrap_or_default();
         let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| {
             Error::Invalid(tr!(
@@ -723,18 +736,19 @@ pub async fn nc_login_start(app: AppHandle, server: String) -> Result<(), Error>
                 "No Nextcloud answers at {server}"
             )));
         };
-        // Abgefragt wird nur der eingegebene Server: Sonst könnte er die App
+        // Anmeldung und Abfrage bleiben auf dem eingegebenen Server: Sonst
+        // könnte er den Browser auf fremde Seiten schicken oder die App
         // 20 Minuten lang beliebige Adressen (auch im eigenen Netz) abfragen lassen
-        if !same_server(&server, endpoint) {
+        if !same_server(&server, login) || !same_server(&server, endpoint) {
             return Err(Error::Invalid(tr!(
                 "{server} verweist die Anmeldung an eine andere Adresse – abgebrochen",
                 "{server} redirects the login to another address – canceled"
             )));
         }
         open_browser(login)?;
-        let (token, endpoint) = (token.to_string(), endpoint.to_string());
+        let (initial_server, token, endpoint) = (server, token.to_string(), endpoint.to_string());
         std::thread::spawn(move || {
-            let result = poll_login(&app, attempt, &endpoint, &token);
+            let result = poll_login(&app, attempt, &initial_server, &endpoint, &token);
             if LOGIN.load(Ordering::SeqCst) != attempt {
                 return; // abgebrochen oder ersetzt
             }
@@ -756,19 +770,107 @@ pub async fn nc_login_start(app: AppHandle, server: String) -> Result<(), Error>
     .map_err(|e| Error::Invalid(e.to_string()))?
 }
 
+enum PostError {
+    Net(Error),
+    Rejected(Error),
+}
+
+impl PostError {
+    fn into_error(self) -> Error {
+        match self {
+            Self::Net(e) | Self::Rejected(e) => e,
+        }
+    }
+}
+
+/// POST-Anfrage mit höchstens 3 Weiterleitungen auf demselben Server (z. B.
+/// http → https im lokalen Netz oder umgeschriebene Pfade). Fremde Hosts und
+/// Rückstufung von https auf http werden abgebrochen.
+fn post_same_server(
+    server: &str,
+    url: &str,
+    content_type: Option<&str>,
+    body: &str,
+) -> Result<ureq::http::Response<ureq::Body>, PostError> {
+    let mut cur = url.to_string();
+    for _ in 0..=3 {
+        let mut req = agent().post(&cur);
+        if let Some(ct) = content_type {
+            req = req.content_type(ct);
+        }
+        let resp = if body.is_empty() {
+            req.header("Content-Length", "0").send_empty()
+        } else {
+            req.send(body)
+        }
+        .map_err(|e| PostError::Net(net_err(e)))?;
+        let code = resp.status().as_u16();
+        if matches!(code, 301 | 302 | 303 | 307 | 308)
+            && let Some(loc) = resp.headers().get("location").and_then(|v| v.to_str().ok())
+        {
+            let Some(next) = resolve_same_server_redirect(server, &cur, loc) else {
+                return Err(PostError::Rejected(Error::Invalid(tr!(
+                    "{server} verweist die Anmeldung an eine andere Adresse – abgebrochen",
+                    "{server} redirects the login to another address – canceled"
+                ))));
+            };
+            cur = next;
+            continue;
+        }
+        return Ok(resp);
+    }
+    Err(PostError::Rejected(Error::Invalid(tr!(
+        "{server} leitet zu oft weiter – abgebrochen",
+        "{server} redirected too many times – canceled"
+    ))))
+}
+
+/// Löst einen `Location`-Header relativ zu `current` auf und prüft, ob das
+/// Ziel zu `server` gehört (gleicher Host/Port, kein Rückschritt https → http).
+fn resolve_same_server_redirect(server: &str, current: &str, location: &str) -> Option<String> {
+    let loc = location.trim();
+    if loc.is_empty() || loc.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let resolved = if loc.contains("://") {
+        loc.to_string()
+    } else if loc.starts_with("//") {
+        // Protokoll-relativ: Schema der aktuellen URL übernehmen
+        let (scheme, _) = current.split_once("://")?;
+        format!("{scheme}:{loc}")
+    } else if loc.starts_with('/') {
+        let (scheme, rest) = current.split_once("://")?;
+        let authority = rest.split(['/', '?', '#']).next()?;
+        format!("{scheme}://{authority}{loc}")
+    } else {
+        return None;
+    };
+    same_server(server, &resolved).then_some(resolved)
+}
+
 /// Bis zu 20 Minuten alle 2 s fragen, ob die Anmeldung freigegeben ist
-fn poll_login(app: &AppHandle, attempt: u64, endpoint: &str, token: &str) -> Result<(), Error> {
+fn poll_login(
+    app: &AppHandle,
+    attempt: u64,
+    initial_server: &str,
+    endpoint: &str,
+    token: &str,
+) -> Result<(), Error> {
+    let payload = format!("token={}", enc(token));
     for _ in 0..600 {
         std::thread::sleep(Duration::from_secs(2));
         if LOGIN.load(Ordering::SeqCst) != attempt {
             return Ok(());
         }
-        let Ok(mut resp) = agent()
-            .post(endpoint)
-            .content_type("application/x-www-form-urlencoded")
-            .send(format!("token={}", enc(token)))
-        else {
-            continue; // Netz kurz weg: weiter versuchen
+        let mut resp = match post_same_server(
+            initial_server,
+            endpoint,
+            Some("application/x-www-form-urlencoded"),
+            &payload,
+        ) {
+            Ok(r) => r,
+            Err(PostError::Net(_)) => continue, // Netz kurz weg: weiter versuchen
+            Err(PostError::Rejected(e)) => return Err(e),
         };
         if resp.status().as_u16() != 200 {
             continue;
@@ -782,10 +884,17 @@ fn poll_login(app: &AppHandle, attempt: u64, endpoint: &str, token: &str) -> Res
         ) else {
             continue;
         };
+        let normalized = normalize_server(server)?;
+        if !same_server(initial_server, &normalized) {
+            return Err(Error::Invalid(tr!(
+                "{initial_server} meldet einen anderen Server ({normalized}) zurück – abgebrochen",
+                "{initial_server} returned a different server ({normalized}) – canceled"
+            )));
+        }
         let state = app.state::<AppState>();
         let mut c = load(&state.data_dir);
         let old = c.clone();
-        c.server = normalize_server(server)?;
+        c.server = normalized;
         c.login_name = login.to_string();
         keyring_entry(&c)?
             .set_password(pw)
@@ -1101,11 +1210,10 @@ fn upload(
         // Fehlt ein Ordner des Projekts (Laufwerk abgesteckt, NAS schläft), fehlen
         // auch seine Dateien in der Liste: Dann nichts löschen, sonst verschwänden
         // ihre Kopien auf dem Server
-        let offline = state
-            .catalog
-            .locked()
-            .project(project_id)?
-            .folders
+        // Erst aus dem Katalog lesen, dann sperrenfrei prüfen: Ein schlafendes
+        // Netzlaufwerk blockiert `is_dir()` sonst unter der Katalogsperre.
+        let folders = state.catalog.locked().project(project_id)?.folders;
+        let offline = folders
             .into_iter()
             .filter(|f| !Path::new(&f.path).is_dir())
             .count();
@@ -1226,6 +1334,9 @@ mod tests {
     fn paths_and_names() {
         assert_eq!(enc("Reise Süd/1"), "Reise%20S%C3%BCd%2F1");
         assert_eq!(dec("Reise%20S%C3%BCd%2F1"), "Reise Süd/1");
+        // `%` vor Mehrbyte-UTF-8 darf nicht an einer Zeichengrenze panicken
+        assert_eq!(dec("%ü%€%20%"), "%ü%€ %");
+        assert_eq!(dec("%2"), "%2");
         assert_eq!(
             folder_parts(" Lumenkorn / Reise ").unwrap(),
             ["Lumenkorn", "Reise"]
@@ -1273,6 +1384,46 @@ mod tests {
             public_share(&list),
             Some(("12".into(), "https://c.example/s/AbC".into()))
         );
+        // Pfad-Injektion in Share-IDs ablehnen
+        let evil: serde_json::Value = serde_json::json!([
+            {"id": "../../other", "share_type": 3, "url": "https://c.example/s/x"}
+        ]);
+        assert_eq!(public_share(&evil), None);
         assert_eq!(public_share(&serde_json::json!([])), None);
+    }
+
+    #[test]
+    fn redirects_stay_on_same_server() {
+        let s = "https://cloud.example.org";
+        let cur = "https://cloud.example.org/index.php/login/v2";
+        assert_eq!(
+            resolve_same_server_redirect(s, cur, "/login/v2").as_deref(),
+            Some("https://cloud.example.org/login/v2")
+        );
+        assert_eq!(
+            resolve_same_server_redirect(
+                "http://nas.local",
+                "http://nas.local/login",
+                "https://nas.local/login"
+            )
+            .as_deref(),
+            Some("https://nas.local/login")
+        );
+        assert_eq!(
+            resolve_same_server_redirect(s, cur, "http://cloud.example.org/login"),
+            None
+        );
+        assert_eq!(
+            resolve_same_server_redirect(s, cur, "http://127.0.0.1:8080/admin"),
+            None
+        );
+        assert_eq!(
+            resolve_same_server_redirect(s, cur, "//evil.example/x"),
+            None
+        );
+        assert_eq!(
+            resolve_same_server_redirect(s, cur, "https://cloud.example.org@evil.example/x"),
+            None
+        );
     }
 }

@@ -404,60 +404,63 @@ pub struct ExportConflicts {
 /// Vor dem Export: Welche Zieldateien gibt es schon? Die Oberfläche fragt
 /// dann, ob überschrieben, zusätzlich exportiert oder übersprungen werden
 /// soll, und warnt, wenn dabei Fotos der Bibliothek ersetzt würden.
-#[tauri::command(async)]
-pub fn export_conflicts(
-    state: State<AppState>,
+#[tauri::command]
+pub async fn export_conflicts(
+    app: AppHandle,
     ids: Vec<i64>,
     dir: Option<String>,
     options: ExportOptions,
 ) -> Result<ExportConflicts, Error> {
-    let dir = dir.map(PathBuf::from);
-    let sub = crate::settings::read(&state.data_dir).export_subfolder;
-    let formats = options.all_formats();
-    let jobs = state.catalog.locked().thumb_jobs(&ids)?;
-    let paths: Vec<&str> = ids
-        .iter()
-        .filter_map(|id| jobs.get(id).map(|j| j.path.as_str()))
-        .collect();
-    let sources = SourceFiles::new(paths.iter().map(PathBuf::from));
-    // Dateisystem ohne Katalogsperre
-    let mut seen = std::collections::HashSet::new();
-    let mut existing = Vec::new();
-    for p in &paths {
-        let photo = Path::new(p);
-        let (Some(d), Some(stem)) = (
-            planned_export_dir(dir.as_deref(), &sub, photo),
-            photo.file_stem(),
-        ) else {
-            continue;
-        };
-        for f in &formats {
-            let t = d.join(format!("{}.{}", stem.to_string_lossy(), f.extension()));
-            if t.exists() && seen.insert(t.clone()) {
-                existing.push(t);
+    crate::blocking(app, move |state| {
+        let dir = dir.map(PathBuf::from);
+        let sub = crate::settings::read(&state.data_dir).export_subfolder;
+        let formats = options.all_formats();
+        let jobs = state.catalog.locked().thumb_jobs(&ids)?;
+        let paths: Vec<&str> = ids
+            .iter()
+            .filter_map(|id| jobs.get(id).map(|j| j.path.as_str()))
+            .collect();
+        let sources = SourceFiles::new(paths.iter().map(PathBuf::from));
+        // Dateisystem ohne Katalogsperre
+        let mut seen = std::collections::HashSet::new();
+        let mut existing = Vec::new();
+        for p in &paths {
+            let photo = Path::new(p);
+            let (Some(d), Some(stem)) = (
+                planned_export_dir(dir.as_deref(), &sub, photo),
+                photo.file_stem(),
+            ) else {
+                continue;
+            };
+            for f in &formats {
+                let t = d.join(format!("{}.{}", stem.to_string_lossy(), f.extension()));
+                if t.exists() && seen.insert(t.clone()) {
+                    existing.push(t);
+                }
             }
         }
-    }
-    let (own, others): (Vec<&PathBuf>, Vec<&PathBuf>) =
-        existing.iter().partition(|t| sources.contains(t));
-    let others: Vec<String> = others
-        .iter()
-        .map(|t| t.to_string_lossy().into_owned())
-        .collect();
-    let library = state.catalog.locked().library_paths(&others)?.len();
-    Ok(ExportConflicts {
-        names: existing
+        let (own, others): (Vec<&PathBuf>, Vec<&PathBuf>) =
+            existing.iter().partition(|t| sources.contains(t));
+        let others: Vec<String> = others
             .iter()
-            .map(|t| {
-                t.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect(),
-        library,
-        sources: own.len(),
+            .map(|t| t.to_string_lossy().into_owned())
+            .collect();
+        let library = state.catalog.locked().library_paths(&others)?.len();
+        Ok(ExportConflicts {
+            names: existing
+                .iter()
+                .map(|t| {
+                    t.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect(),
+            library,
+            sources: own.len(),
+        })
     })
+    .await
 }
 
 /// `name.jpg`, bei Kollision `name-2.jpg`, `name-3.jpg` …

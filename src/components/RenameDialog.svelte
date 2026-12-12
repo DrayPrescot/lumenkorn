@@ -27,7 +27,8 @@
 
   function saved(): Partial<RenameOptions> {
     try {
-      return JSON.parse(localStorage.getItem(STORE) ?? "{}");
+      const v: unknown = JSON.parse(localStorage.getItem(STORE) ?? "{}");
+      return v && typeof v === "object" && !Array.isArray(v) ? (v as Partial<RenameOptions>) : {};
     } catch {
       return {};
     }
@@ -36,9 +37,9 @@
   let pattern = $state(typeof prev.pattern === "string" && prev.pattern ? prev.pattern : DEFAULT_PATTERN);
   let start = $state(Number.isFinite(prev.start) ? Math.max(0, Math.floor(prev.start!)) : 1);
   let digits = $state(Number.isFinite(prev.digits) ? Math.min(9, Math.max(1, Math.floor(prev.digits!))) : 3);
-  let byCapture = $state(prev.byCapture ?? true);
+  let byCapture = $state(typeof prev.byCapture === "boolean" ? prev.byCapture : true);
 
-  let items = $state<RenameItem[]>([]);
+  let items = $state.raw<RenameItem[]>([]);
   let loaded = $state(false);
   let busy = $state(false);
   let patternEl = $state<HTMLInputElement>();
@@ -118,14 +119,14 @@
 
 <div class="backdrop" role="presentation" onclick={() => !busy && onclose()}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-  <form
-    class="dialog"
-    onclick={(e) => e.stopPropagation()}
-    onsubmit={(e) => {
-      e.preventDefault();
-      run();
-    }}
-  >
+  <div class="dialog" role="dialog" aria-modal="true" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+    <form
+      style="display: contents"
+      onsubmit={(e) => {
+        e.preventDefault();
+        run();
+      }}
+    >
     <h3>{t(photoIds.length === 1 ? "{n} Foto umbenennen" : "{n} Fotos umbenennen", { n: photoIds.length })}</h3>
 
     <div class="field">
@@ -181,7 +182,8 @@
       <button type="button" class="btn quiet" onclick={onclose} disabled={busy}>{t("Abbrechen")}</button>
       <button type="submit" class="btn primary" disabled={!canRun}>{busy ? t("Benenne um …") : t("Umbenennen")}</button>
     </div>
-  </form>
+    </form>
+  </div>
 </div>
 
 <style>

@@ -18,6 +18,7 @@
 //! Mit Standardparametern ist die Pipeline für Rasterbilder (bis auf Rundung)
 //! die Identität – ein unbearbeitetes JPEG sieht exakt aus wie vorher.
 
+use crate::LockExt;
 use crate::color::{linear_to_srgb, luma, smoothstep, srgb_to_linear};
 use crate::geometry;
 use crate::image_f32::ImageF32;
@@ -70,8 +71,6 @@ pub(crate) fn base_look(p: &DevelopParams, raw: bool) -> (f32, f32, f32) {
     )
 }
 
-/// Dynamik: Breite des Übergangs zur Schonung der Hauttöne (Abstand der
-/// Kanäle in Kodierungseinheiten)
 /// Helligkeitskarten (lange Kante in px, Weichzeichner-Radius) für Lichter/
 /// Tiefen, Klarheit und Dunst – CPU und GPU (`gpu::MAP_CAP` hängt daran)
 pub(crate) const BASE_MAP: (usize, usize) = (128, 3);
@@ -80,6 +79,8 @@ pub(crate) const DEHAZE_MAP: (usize, usize) = (256, 2);
 /// Darunter gilt ein Pixel in `apply_luma` als schwarz (Helligkeit addieren
 /// statt skalieren)
 pub(crate) const APPLY_LUMA_EPS: f32 = 1e-4;
+/// Dynamik: Breite des Übergangs zur Schonung der Hauttöne (Abstand der
+/// Kanäle in Kodierungseinheiten)
 pub(crate) const SKIN_EDGE: f32 = 0.02;
 /// Beginn der weichen Schulter von [`soft_clip`].
 pub(crate) const SOFT_CLIP_KNEE: f32 = 0.8;
@@ -300,20 +301,19 @@ const REPAIRED_ENTRIES_LOW: usize = 2;
 
 /// Verwirft die zwischengespeicherten reparierten Quellbilder.
 pub(crate) fn release_cache() {
-    REPAIRED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    REPAIRED.locked().clear();
 }
 
 /// Nur Einträge in voller Auflösung verwerfen (nach einem Export).
 pub(crate) fn release_large() {
     REPAIRED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .locked()
         .retain(|(_, s, _)| s.image.data.len() <= crate::LARGE_PIXELS);
 }
 
-/// Liefert die reparierte Fassung und ihre Kennung (nie 0).
 /// Vorbereitete Fassung von `image` (die Quelle oder ihre entrauschte
-/// Fassung): Reparaturen und Objektivkorrektur von `src`, ohne Entrauschen.
+/// Fassung): Reparaturen und Objektivkorrektur von `src`, ohne Entrauschen,
+/// samt eindeutiger Kennung (nie 0).
 fn prepared_image(
     src: &Source,
     image: &ImageF32,
@@ -332,7 +332,7 @@ fn prepared_image(
         format!("{}|{}", ids.join(","), lens_of(src, p).is_some()),
     );
     {
-        let mut c = REPAIRED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = REPAIRED.locked();
         if let Some(pos) = c.iter().position(|(k, _, _)| *k == key) {
             let entry = c.remove(pos);
             let s = (entry.1.clone(), entry.2);
@@ -380,7 +380,7 @@ fn prepared_image(
     if !opts.keep_prepared {
         return (out, id);
     }
-    let mut c = REPAIRED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut c = REPAIRED.locked();
     c.retain(|(k, _, _)| *k != key);
     c.insert(0, (key, out.clone(), id));
     c.truncate(if crate::low_memory() {
@@ -570,11 +570,11 @@ fn render_sanitized(
     // --- Szenenbezogene Stufen und Kodierung -------------------------------
     let wb = global_white_balance(p, src.as_shot_kelvin);
     let gain = exposure_gain(p, src);
+    let rt = raw.then(raw_tone_setup);
     let finish = |c: [f32; 3]| {
-        let c = if raw {
-            raw_tone(c)
-        } else {
-            [c[0].min(1.0), c[1].min(1.0), c[2].min(1.0)]
+        let c = match rt {
+            Some(t) => raw_tone_with(t, c),
+            None => [c[0].min(1.0), c[1].min(1.0), c[2].min(1.0)],
         };
         [
             linear_to_srgb(c[0]),
@@ -602,12 +602,7 @@ fn render_sanitized(
     if p.dehaze != 0.0 {
         let est = repaired.as_ref().map_or(&src.image, |r| &r.image);
         let amount = p.dehaze / 100.0;
-        let wb = global_white_balance(p, src.as_shot_kelvin);
-        dehaze(
-            &mut img,
-            amount,
-            haze_level(est, exposure_gain(p, src), wb, raw, amount),
-        );
+        dehaze(&mut img, amount, haze_level(est, gain, wb, raw, amount));
     }
 
     // --- Tonwerte und Farbe ------------------------------------------------
@@ -778,16 +773,16 @@ pub(crate) fn haze_level(
     while step > 1 && gcd(step, src.width.max(1)) != 1 {
         step += 1;
     }
+    let rt = raw.then(raw_tone_setup);
     let samples: Vec<[f32; 3]> = src
         .data
         .iter()
         .step_by(step)
         .map(|px| {
             let c = crate::wb::apply_wb(&wb, *px).map(|v| v * gain);
-            let c = if raw {
-                raw_tone(c)
-            } else {
-                c.map(|v| v.min(1.0))
+            let c = match rt {
+                Some(t) => raw_tone_with(t, c),
+                None => c.map(|v| v.min(1.0)),
             };
             c.map(linear_to_srgb)
         })
@@ -904,7 +899,7 @@ impl Tone {
     }
 
     /// Braucht die Stufe weichgezeichnete Helligkeitskarten (Nachbarschaft)?
-    fn needs_maps(&self) -> bool {
+    pub(crate) fn needs_maps(&self) -> bool {
         self.highlights != 0.0 || self.shadows != 0.0 || self.clarity != 0.0
     }
 }
@@ -930,12 +925,30 @@ fn tone(img: &mut ImageF32, t: &Tone) {
     if !t.active() {
         return;
     }
+    // Ohne Lichter/Tiefen/Klarheit (Standard bei jedem RAW über RAW_BASE_CONTRAST)
+    // keine Helligkeitskarte anlegen – spart bei 60 MP 240 MB und einen vollen Durchlauf.
+    if !t.needs_maps() {
+        let empty = ToneMaps {
+            base: None,
+            detail: None,
+        };
+        img.data.par_iter_mut().for_each(|px| {
+            *px = tone_px(*px, luma(*px), 0, 0, t, &empty);
+        });
+        return;
+    }
     let (w, h) = (img.width, img.height);
     let y: Vec<f32> = img.data.par_iter().map(|c| luma(*c)).collect();
     let maps = ToneMaps::build(&y, w, h, t);
-    img.data.par_iter_mut().enumerate().for_each(|(i, px)| {
-        *px = tone_px(*px, y[i], i % w, i / w, t, &maps);
-    });
+    img.data
+        .par_chunks_mut(w)
+        .enumerate()
+        .for_each(|(yy, row)| {
+            let row_y = &y[yy * w..(yy + 1) * w];
+            for (x, (px, &y0)) in row.iter_mut().zip(row_y).enumerate() {
+                *px = tone_px(*px, y0, x, yy, t, &maps);
+            }
+        });
 }
 
 /// Tonwerte für ein Pixel an (x, yy) mit Helligkeit `y0`.
@@ -1216,9 +1229,6 @@ fn soft_clip(v: f32) -> f32 {
     }
 }
 
-/// Weißabgleich des ganzen Bildes als Matrix (lineares sRGB): Kelvin (wenn
-/// gesetzt und die Quelle ihre Aufnahme-Temperatur kennt, volle Anpassung nach
-/// Bradford), danach relativ (Faktoren je Kanal). Für CPU und GPU dieselben Zahlen.
 /// Verstärkung der globalen Belichtung: Regler plus, falls eingeschaltet, der
 /// Ausgleich des Lichterschutzes der Kamera ([`Source::highlight_ev`]).
 /// Für CPU und GPU dieselbe Zahl.
@@ -1231,6 +1241,9 @@ pub(crate) fn exposure_gain(p: &DevelopParams, src: &Source) -> f32 {
     2f32.powf(p.exposure + comp)
 }
 
+/// Weißabgleich des ganzen Bildes als Matrix (lineares sRGB): Kelvin (wenn
+/// gesetzt und die Quelle ihre Aufnahme-Temperatur kennt, volle Anpassung nach
+/// Bradford), danach relativ (Faktoren je Kanal). Für CPU und GPU dieselben Zahlen.
 pub(crate) fn global_white_balance(p: &DevelopParams, as_shot: Option<f32>) -> crate::wb::WbMatrix {
     let rel = white_balance(p.temperature / 100.0, p.tint / 100.0);
     let k = match as_shot {
@@ -1277,9 +1290,8 @@ pub(crate) fn raw_tone_setup() -> &'static RawTone {
 }
 
 #[inline]
-fn raw_tone(c: [f32; 3]) -> [f32; 3] {
+fn raw_tone_with(t: &RawTone, c: [f32; 3]) -> [f32; 3] {
     use crate::dt::color::apply;
-    let t = raw_tone_setup();
     apply(&t.to_srgb, t.sigmoid.apply(apply(&t.to_rec2020, c)))
 }
 

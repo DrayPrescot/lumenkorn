@@ -416,6 +416,7 @@ pub fn run() {
         .run(|app, event| {
             // Normales Beenden ist kein Absturz – auch nicht mitten in einer Analyse.
             if let tauri::RunEvent::Exit = event {
+                mcp::on_exit(app);
                 if let Some(state) = app.try_state::<AppState>() {
                     ai::clear_crash_markers(&state);
                 }

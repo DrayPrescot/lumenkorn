@@ -63,8 +63,9 @@ pub const SAM_FILES: [&str; 4] = [SAM_ENCODER, SAM_ENCODER_DATA, SAM_DECODER, SA
 /// Frühere SAM-1-Dateien (ViT-B): gelöscht, sobald SAM 2.1 da ist.
 const OLD_SAM_FILES: [&str; 2] = ["sam-encoder.onnx", "sam-decoder.onnx"];
 /// Größte Datei, die aus einem Archiv entpackt wird (Schutz vor Archiven, die
-/// beim Entpacken ein Vielfaches ihrer Größe ergeben)
-const MAX_EXTRACT: u64 = 4 << 30;
+/// beim Entpacken ein Vielfaches ihrer Größe ergeben; größte GPU-Laufzeit-DLLs
+/// liegen unter 300 MiB).
+const MAX_EXTRACT: u64 = 512 << 20;
 /// MediaPipe Selfie Multiclass (Google, Apache 2.0), unverändert nach ONNX umgewandelt
 const SELFIE_MULTICLASS: &str = "https://huggingface.co/senty-au/selfie_multiclass_256x256-ONNX/resolve/6db8421a7150ac20558f2c24675078eb3a1a04d0/onnx/model.onnx";
 /// MediaPipe Face Mesh V2 (Google, Apache 2.0), unverändert nach ONNX umgewandelt
@@ -631,7 +632,7 @@ fn validate_manifest(m: &Manifest) -> std::result::Result<(), String> {
         if !is_plain_name(&f.name) {
             return Err(format!("Dateiname {:?} ungültig", f.name));
         }
-        check_url(&f.url, false)?;
+        check_url(&f.url, f.sha256.is_none())?;
     }
     if let Some(r) = &m.runtime {
         check_url(&r.url, r.sha256.is_none())?;
@@ -1164,10 +1165,17 @@ fn download(
     progress: &dyn Fn(u64, Option<u64>),
     cancel: &AtomicBool,
 ) -> Result<()> {
-    download_with(&agent(STALL_TIMEOUT), url, target, progress, cancel)
+    let https_only = url.to_ascii_lowercase().starts_with("https://");
+    download_with(
+        &agent(STALL_TIMEOUT, https_only),
+        url,
+        target,
+        progress,
+        cancel,
+    )
 }
 
-fn agent(stall: Duration) -> ureq::Agent {
+fn agent(stall: Duration, https_only: bool) -> ureq::Agent {
     use ureq::unversioned::resolver::DefaultResolver;
     use ureq::unversioned::transport::{Connector, DefaultConnector};
     // Zertifikate des Betriebssystems verwenden – sonst scheitern Downloads
@@ -1177,6 +1185,7 @@ fn agent(stall: Duration) -> ureq::Agent {
         .build();
     let config = ureq::Agent::config_builder()
         .tls_config(tls)
+        .https_only(https_only)
         .timeout_connect(Some(Duration::from_secs(20)))
         // Statuscodes selbst auswerten: 206/416 gehören zur Fortsetzung.
         .http_status_as_error(false)
@@ -1787,7 +1796,7 @@ mod tests {
             std::fs::write(&target, p).unwrap();
         }
         let res = download_with(
-            &agent(Duration::from_millis(500)),
+            &agent(Duration::from_millis(500), false),
             &url,
             &target,
             &|_, _| {},

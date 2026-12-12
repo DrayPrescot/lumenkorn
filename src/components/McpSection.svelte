@@ -40,16 +40,20 @@
     }
   }
 
-  /** Pfad für JSON/TOML (Backslashes unter Windows verdoppeln) */
-  const esc = (s: string) => s.replace(/\\/g, "\\\\");
-
-  const snippet = $derived.by(() => {
+  /** Konfigurationstext bauen; bei `maskToken = true` wird der Schlüssel im
+   *  Anzeigetext verborgen, solange der Nutzer ihn nicht ausdrücklich einblendet. */
+  function buildSnippet(maskToken: boolean): string {
     if (!st) return "";
+    const cmd = JSON.stringify(st.command);
     if (tab === "desktop")
-      return `{\n  "mcpServers": {\n    "lumenkorn": {\n      "command": "${esc(st.command)}",\n      "args": ["--mcp"]\n    }\n  }\n}`;
-    if (tab === "codex") return `[mcp_servers.lumenkorn]\ncommand = "${esc(st.command)}"\nargs = ["--mcp"]`;
-    return `claude mcp add --transport http lumenkorn ${st.url ?? "http://127.0.0.1:47823/mcp"} --header "Authorization: Bearer ${st.token}"`;
-  });
+      return `{\n  "mcpServers": {\n    "lumenkorn": {\n      "command": ${cmd},\n      "args": ["--mcp"]\n    }\n  }\n}`;
+    if (tab === "codex") return `[mcp_servers.lumenkorn]\ncommand = ${cmd}\nargs = ["--mcp"]`;
+    const token = maskToken ? "••••••••••••" : st.token;
+    return `claude mcp add --transport http lumenkorn ${st.url ?? "http://127.0.0.1:47823/mcp"} --header "Authorization: Bearer ${token}"`;
+  }
+
+  const displaySnippet = $derived(buildSnippet(!showToken));
+  const copySnippet = $derived(buildSnippet(false));
   const where = $derived(
     tab === "desktop"
       ? t("In die Datei claude_desktop_config.json (Claude Desktop → Einstellungen → Entwickler → Konfiguration bearbeiten), dann Claude neu starten.")
@@ -60,7 +64,7 @@
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(snippet);
+      await navigator.clipboard.writeText(copySnippet);
       lib.notify(t("Kopiert"));
     } catch {
       lib.notify(t("Kopieren nicht möglich – bitte von Hand markieren."), "error");
@@ -95,7 +99,7 @@
       <button role="tab" aria-selected={tab === "codex"} class:on={tab === "codex"} onclick={() => (tab = "codex")}>OpenAI Codex</button>
     </div>
     <p class="muted small">{where}</p>
-    <pre class="snippet">{snippet}</pre>
+    <pre class="snippet">{displaySnippet}</pre>
     <div class="actions">
       <button class="btn" onclick={copy}>{t("Kopieren")}</button>
     </div>

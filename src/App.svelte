@@ -142,11 +142,15 @@
   /** F11: echtes Vollbild (ohne Titelleiste und Taskleiste) ein/aus. Das
    *  Fenster startet maximiert. */
   async function toggleFullscreen() {
-    if (isTauri) {
-      const w = getCurrentWindow();
-      await w.setFullscreen(!(await w.isFullscreen()));
-    } else if (document.fullscreenElement) await document.exitFullscreen();
-    else await document.documentElement.requestFullscreen().catch(() => {});
+    try {
+      if (isTauri) {
+        const w = getCurrentWindow();
+        await w.setFullscreen(!(await w.isFullscreen()));
+      } else if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      // Vollbild wird nicht überall erlaubt
+    }
   }
 
   function onkeydown(e: KeyboardEvent) {

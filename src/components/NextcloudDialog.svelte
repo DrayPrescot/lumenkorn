@@ -95,7 +95,7 @@
 
 <div class="backdrop" role="presentation" onclick={() => !running && onclose()}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-  <div class="dialog" role="dialog" aria-label={t("Zu Nextcloud hochladen")} tabindex="-1" onclick={(e) => e.stopPropagation()}>
+  <div class="dialog" role="dialog" aria-modal="true" aria-label={t("Zu Nextcloud hochladen")} tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <h3>{t("„{name}“ zu Nextcloud hochladen", { name: project.name })}</h3>
 
     {#if !info && !error}
@@ -206,7 +206,13 @@
       <div class="link">
         <code>{info.shareUrl}</code>
         <button class="btn small" onclick={() => copy(info!.shareUrl!)}>{t("Kopieren")}</button>
-        <button class="btn small quiet" onclick={() => api.openUrl(info!.shareUrl!)}>{t("Öffnen")}</button>
+        <button
+          class="btn small quiet"
+          onclick={() => {
+            const url = info?.shareUrl;
+            if (url && /^https?:\/\//i.test(url)) void api.openUrl(url);
+          }}>{t("Öffnen")}</button
+        >
       </div>
     {/if}
 

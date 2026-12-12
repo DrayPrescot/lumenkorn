@@ -8,6 +8,7 @@
 //! dieser Schritt nicht automatisch wiederholt, sondern abgeschaltet und
 //! gemeldet. So startet die App in jedem Fall wieder.
 
+use lumenkorn_core::LockExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -74,8 +75,7 @@ impl Guard {
     pub fn begin(dir: &Path, stage: Stage, backend: Option<&str>, detail: &str) -> Guard {
         let path = dir.join(stage.file());
         *ACTIVE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .locked()
             .get_or_insert_with(HashMap::new)
             .entry(path.clone())
             .or_default() += 1;
@@ -91,7 +91,8 @@ impl Guard {
             let _ = std::fs::create_dir_all(dir);
             let _ = std::fs::write(&path, json);
         }
-        // Nur für Tests: Absturz an genau dieser Stelle simulieren
+        // Nur für Tests / Debug-Builds: Absturz an genau dieser Stelle simulieren
+        #[cfg(any(test, debug_assertions))]
         if std::env::var("LUMENKORN_TEST_CRASH").is_ok_and(|v| v == stage.file()) {
             log::error!("Simulierter Absturz: {}", stage.file());
             std::process::abort();
@@ -102,7 +103,7 @@ impl Guard {
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut active = ACTIVE.locked();
         let map = active.get_or_insert_with(HashMap::new);
         let n = map.entry(self.path.clone()).or_insert(1);
         *n = n.saturating_sub(1);

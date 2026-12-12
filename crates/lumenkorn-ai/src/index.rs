@@ -3,6 +3,7 @@
 //! spezieller Vektorindex lohnt sich erst bei deutlich größeren Bibliotheken.
 
 use crate::clip::dot;
+use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
@@ -19,6 +20,47 @@ impl EmbeddingIndex {
         Self {
             dim,
             ..Default::default()
+        }
+    }
+
+    pub fn with_capacity(count: usize, dim: usize) -> Self {
+        Self {
+            dim,
+            ids: Vec::with_capacity(count),
+            data: Vec::with_capacity(count.saturating_mul(dim)),
+            slots: HashMap::with_capacity(count),
+        }
+    }
+
+    /// Fügt ein Little-Endian-f32-BLOB ohne temporären `Vec<f32>`-Umweg ein.
+    pub fn upsert_le_bytes(&mut self, id: i64, bytes: &[u8]) {
+        let chunks = bytes.as_chunks::<4>().0;
+        let len = chunks.len();
+        if self.dim == 0 {
+            self.dim = len;
+        }
+        if len != self.dim {
+            log::warn!(
+                "Embedding {id} hat {len} statt {} Werte – übersprungen",
+                self.dim
+            );
+            return;
+        }
+        match self.slots.get(&id) {
+            Some(&i) => {
+                for (dst, &b) in self.data[i * self.dim..(i + 1) * self.dim]
+                    .iter_mut()
+                    .zip(chunks)
+                {
+                    *dst = f32::from_le_bytes(b);
+                }
+            }
+            None => {
+                self.slots.insert(id, self.ids.len());
+                self.ids.push(id);
+                self.data
+                    .extend(chunks.iter().map(|&b| f32::from_le_bytes(b)));
+            }
         }
     }
 
@@ -90,14 +132,23 @@ impl EmbeddingIndex {
         if query.len() != self.dim || self.dim == 0 {
             return vec![];
         }
-        let mut hits: Vec<(i64, f32)> = self
-            .ids
-            .iter()
-            .zip(self.data.chunks_exact(self.dim))
-            .filter(|(id, _)| allowed.is_none_or(|a| a.contains(id)))
-            .map(|(id, v)| (*id, dot(query, v)))
-            .filter(|(_, s)| *s >= min_score)
-            .collect();
+        let mut hits: Vec<(i64, f32)> = if self.ids.len() >= 4096 {
+            self.ids
+                .par_iter()
+                .zip(self.data.par_chunks_exact(self.dim))
+                .filter(|(id, _)| allowed.is_none_or(|a| a.contains(id)))
+                .map(|(id, v)| (*id, dot(query, v)))
+                .filter(|(_, s)| *s >= min_score)
+                .collect()
+        } else {
+            self.ids
+                .iter()
+                .zip(self.data.chunks_exact(self.dim))
+                .filter(|(id, _)| allowed.is_none_or(|a| a.contains(id)))
+                .map(|(id, v)| (*id, dot(query, v)))
+                .filter(|(_, s)| *s >= min_score)
+                .collect()
+        };
         // Nur die besten `limit` sortieren, nicht alle 50 000
         if hits.len() > limit && limit > 0 {
             hits.select_nth_unstable_by(limit - 1, |a, b| b.1.total_cmp(&a.1));

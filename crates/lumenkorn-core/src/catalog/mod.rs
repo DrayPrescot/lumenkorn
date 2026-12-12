@@ -134,6 +134,10 @@ impl Catalog {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        let _ = conn.pragma_update(None, "query_only", "ON");
+        let _ = conn.pragma_update(None, "cache_size", -16_000);
+        let _ = conn.pragma_update(None, "mmap_size", 256i64 << 20);
+        let _ = conn.pragma_update(None, "temp_store", "MEMORY");
         Ok(Catalog {
             conn,
             people_gen: Default::default(),

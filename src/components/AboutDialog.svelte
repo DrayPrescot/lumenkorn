@@ -49,6 +49,7 @@
     bind:this={dialog}
     class="dialog"
     role="dialog"
+    aria-modal="true"
     aria-labelledby="about-title"
     tabindex="-1"
     onclick={(e) => e.stopPropagation()}

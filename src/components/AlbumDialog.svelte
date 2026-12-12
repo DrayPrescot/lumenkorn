@@ -103,7 +103,8 @@
 
 <div class="backdrop" role="presentation" onclick={() => !running && onclose()}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-  <form class="dialog" onclick={(e) => e.stopPropagation()} onsubmit={(e) => { e.preventDefault(); start(); }}>
+  <div class="dialog" role="dialog" aria-modal="true" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+    <form style="display: contents" onsubmit={(e) => { e.preventDefault(); start(); }}>
     <h3>{t("Fotoalbum aus „{name}“", { name: title })}</h3>
     <p class="meta">
       {t("Lumenkorn wählt die besten Fotos zum Thema – scharf, gut belichtet, ohne Serien und Doppelte, verteilt über alle Tage – und ordnet sie auf den Seiten an. Fotos mit 4 oder 5 Sternen sind immer dabei. Danach lässt sich alles anpassen.")}
@@ -252,7 +253,8 @@
       <button type="button" class="btn quiet" onclick={cancel}>{t("Abbrechen")}</button>
       <button bind:this={startBtn} type="submit" class="btn primary" disabled={!canStart}>{t("Album erstellen")}</button>
     </div>
-  </form>
+    </form>
+  </div>
 </div>
 
 <style>

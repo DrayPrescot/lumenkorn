@@ -9,7 +9,7 @@
 // eingebauten Kartendaten (Natural Earth) – ohne Internet.
 
 import { MAP, mapData, type MapData } from "./albumDraw";
-import { countryAt } from "./countries";
+import { countryAt, type Country } from "./countries";
 import { lang, locale } from "./i18n";
 
 export { mapData, type MapData };
@@ -206,6 +206,29 @@ function projector(cam: Camera, w: number, h: number) {
   };
 }
 
+/** Zwischengespeicherte besuchte Länder je Länderliste und Ortskoordinaten,
+ *  damit `countryAt` (Punkt-in-Polygon) nicht 60×/s je Animations-Frame läuft. */
+const visitedCache = new WeakMap<Country[], Map<string, Set<string>>>();
+
+function visitedIsos(countries: Country[], visitedAt: MapPlace[]): Set<string> {
+  let byRoute = visitedCache.get(countries);
+  if (!byRoute) {
+    byRoute = new Map();
+    visitedCache.set(countries, byRoute);
+  }
+  const key = visitedAt.map((p) => `${p.lon},${p.lat}`).join(";");
+  let set = byRoute.get(key);
+  if (set) return set;
+  if (byRoute.size >= 64) byRoute.delete(byRoute.keys().next().value!);
+  set = new Set<string>();
+  for (const p of visitedAt) {
+    const iso = countryAt(countries, p.lon, p.lat)?.iso;
+    if (iso) set.add(iso);
+  }
+  byRoute.set(key, set);
+  return set;
+}
+
 /**
  * Grundkarte wie im Fotoalbum: Meer, Länder (besuchte hervorgehoben),
  * Gewässer, Berge und Städte. `keep`: Bereiche, die frei bleiben sollen
@@ -237,7 +260,7 @@ function drawBase(ctx: CanvasRenderingContext2D, cam: Camera, w: number, h: numb
     if (close) ctx.closePath();
   };
   if (data) {
-    const visited = new Set(visitedAt.map((p) => countryAt(data.countries, p.lon, p.lat)?.iso).filter(Boolean));
+    const visited = visitedIsos(data.countries, visitedAt);
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
     for (const s of shifts)

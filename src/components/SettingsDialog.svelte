@@ -120,7 +120,7 @@
 
 <div class="backdrop" role="presentation" onclick={onclose}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-  <div bind:this={dialog} class="dialog" role="dialog" aria-label={t("Einstellungen")} tabindex="-1" onclick={(e) => e.stopPropagation()}>
+  <div bind:this={dialog} class="dialog" role="dialog" aria-modal="true" aria-label={t("Einstellungen")} tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <nav aria-label={t("Bereiche")}>
       <h3>{t("Einstellungen")}</h3>
       {#each PAGES as p (p.id)}

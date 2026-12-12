@@ -29,6 +29,9 @@ pub(super) fn local_origin(origin: &str) -> bool {
 
 /// Größte angenommene Anfrage (Bytes)
 pub(super) const MAX_BODY: usize = 4 << 20;
+/// Höchstzahl an Aufrufen in einem JSON-RPC-Stapel (Schutz gegen Blockieren
+/// des einzelnen MCP-Threads).
+pub(super) const MAX_BATCH: usize = 32;
 
 pub(super) fn handle_http(app: &AppHandle, token: &str, port: u16, mut req: tiny_http::Request) {
     use tiny_http::{Header, Method, Response};
@@ -46,10 +49,8 @@ pub(super) fn handle_http(app: &AppHandle, token: &str, port: u16, mut req: tiny
                 .with_header(json_header.clone()),
         );
     };
-    // Host muss auf uns selbst zeigen (DNS-Rebinding)
-    if let Some(host) = header("Host")
-        && !local_host(&host, port)
-    {
+    // Host muss vorhanden sein und auf uns selbst zeigen (DNS-Rebinding / HTTP/1.0)
+    if !header("Host").is_some_and(|host| local_host(&host, port)) {
         return reply(req, 403, r#"{"error":"host not allowed"}"#.into());
     }
     // Nur lokale Webseiten dürfen (Schutz vor DNS-Rebinding)
@@ -115,6 +116,16 @@ pub(super) fn handle_body_with(body: &str, call: Caller) -> Option<String> {
         }
     };
     if let Value::Array(list) = msg {
+        if list.len() > MAX_BATCH {
+            return Some(
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": { "code": -32600, "message": format!("batch too large (max {MAX_BATCH})") }
+                })
+                .to_string(),
+            );
+        }
         let out: Vec<Value> = list
             .into_iter()
             .filter_map(|m| handle_msg(m, call))

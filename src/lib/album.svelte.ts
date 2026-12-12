@@ -7,9 +7,11 @@ import {
   autoCaptions,
   buildAlbum,
   mapPage,
+  pageFrame,
   textId,
   pageLayout,
   redistribute,
+  solvePageGeometry,
   toDoc,
   validAlbum,
   type AlbumCandidate,
@@ -18,6 +20,7 @@ import {
   type AlbumState,
   type AlbumText,
   type CaptionMode,
+  type PageGeometry,
   type PageLayout,
   type TextStyle,
   textStyleOf,
@@ -79,27 +82,36 @@ class AlbumStore {
 
   byId = $derived(new Map<number, AlbumCandidate>((this.state?.candidates ?? []).map((c) => [c.id, c])));
   /**
-   * Layout je Seite (Felder in mm, Zahl der Anordnungen). Zwischengespeichert
-   * je Seiteninhalt: Eine Seite durchzurechnen kostet bis zu ~2000 Anordnungen
-   * – bei jedem Tastendruck in einem Text alle Seiten neu zu rechnen, ließ die
-   * Oberfläche minutenlang hängen.
+   * Layout je Seite (Felder in mm, Zahl der Anordnungen). Nur die teure
+   * Zellgeometrie (~2000 Anordnungen) wird zwischengespeichert – unabhängig von
+   * `offsets` und freien Texten, sodass Ziehen am Bildausschnitt oder Text den
+   * Cache nie verdrängt.
    */
   layouts = $derived.by(() => {
     const a = this.state;
     if (!a) return [];
-    const settings = JSON.stringify(a.settings);
-    if (this.#layoutCache.size > 400) this.#layoutCache.clear();
+    const s = a.settings;
+    const settingsKey = `${s.widthMm}|${s.heightMm}|${s.style}`;
     return a.pages.map((p) => {
-      const key = settings + JSON.stringify(p) + JSON.stringify(p.ids.map((id) => a.offsets[id] ?? null));
-      let l = this.#layoutCache.get(key);
-      if (!l) {
-        l = pageLayout(a, p, this.byId);
-        this.#layoutCache.set(key, l);
+      const { content } = pageFrame(s, p);
+      const key =
+        `${settingsKey}|${content.x},${content.y},${content.w},${content.h}|${p.variant}|` +
+        `${p.ids.join(",")}|${p.slots ? JSON.stringify(p.slots) : ""}`;
+      let geom = this.#geomCache.get(key);
+      if (geom) {
+        this.#geomCache.delete(key);
+        this.#geomCache.set(key, geom);
+      } else {
+        geom = solvePageGeometry(a, p, this.byId, content);
+        if (this.#geomCache.size >= 400) {
+          this.#geomCache.delete(this.#geomCache.keys().next().value!);
+        }
+        this.#geomCache.set(key, geom);
       }
-      return l;
+      return pageLayout(a, p, this.byId, geom);
     });
   });
-  #layoutCache = new Map<string, PageLayout>();
+  #geomCache = new Map<string, PageGeometry>();
   photoCount = $derived(this.state ? this.state.pages.reduce((n, p) => n + p.ids.length, 0) : 0);
 
   #listening = false;
