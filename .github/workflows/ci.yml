@@ -192,6 +192,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Kein Checkout in diesem Job: gh braucht das Repository ausdrücklich
+          GH_REPO: ${{ github.repository }}
         run: |
           shopt -s nullglob
           files=(msi/*.msi)
