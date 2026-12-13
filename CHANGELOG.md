@@ -6,6 +6,26 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.19] – 2026-12-13
+
+### Security
+- The MCP server checks host names, batch sizes and fields more strictly, and its config file
+  is created readable only by the current user.
+- Nextcloud: the login only follows redirects to the same server, and share IDs are checked.
+- Tighter size limits when reading XMP, video, music, EXIF, EXR and other image files, so a
+  damaged or crafted file can no longer request huge amounts of memory.
+- The interface checks stored settings, dragged items and links more carefully and no longer
+  shows tokens in full.
+
+### Changed
+- Faster: EXIF in TIFF and RAW files is read from the start of the file first, long-running
+  commands no longer block other requests, large searches by image content run in parallel,
+  and AI keywords are loaded in one query instead of one per photo.
+- All dialogs share one frame and are announced as dialogs to screen readers.
+
+### Fixed
+- The automatic “nightly” pre-release on GitHub was not published since the last release.
+
 ## [1.2.18] – 2026-12-08
 
 ### Added
