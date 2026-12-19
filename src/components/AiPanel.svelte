@@ -3,6 +3,7 @@
   // Abschnitt.
   import { api, type AccelPreference, type AiComponent, type Benchmark } from "../lib/api";
   import { gpuLabel } from "../lib/gpuPrompt";
+  import { TIER_SPECIES, tierDownload } from "../lib/animalTier";
   import { lib } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
   import { onMount } from "svelte";
@@ -68,6 +69,28 @@
   }
 
   const toggleAuto = (e: Event) => toggle(e, "autoTag");
+
+  // --- Tierarten-Liste ------------------------------------------------------
+  /** Für die gewählte Liste fehlt noch der Download (bis dahin gilt Stufe 1) */
+  const tierMissing = $derived(s ? tierDownload(s.settings.animalTier, s) : null);
+  const tierSize = (tier: 2 | 3) => {
+    if (!s) return "";
+    const ready = tier === 2 ? s.animalsTier2Ready : s.animalsTier3Ready;
+    return ready ? t("installiert") : mb(tier === 2 ? s.animalsTier2DownloadSize : s.animalsTier3DownloadSize);
+  };
+
+  async function setTier(e: Event) {
+    if (!s) return;
+    const select = e.currentTarget as HTMLSelectElement;
+    const before = s.settings.animalTier;
+    const tier = Number(select.value);
+    if (!(await lib.setAiSettings({ animalTier: tier }))) {
+      select.value = String(before);
+      return;
+    }
+    const need = lib.ai ? tierDownload(tier, lib.ai) : null;
+    if (need) await download(need);
+  }
 
   // --- Grafikkarte ---------------------------------------------------------
   const gb = (b: number) => `${Math.round(b / 2 ** 30)} GB`;
@@ -270,6 +293,25 @@
       <h4>{t("Tiererkennung")}</h4>
       {#if s.animalsReady}
         <p class="muted">{t("Installiert: Fotos mit Tieren bekommen die Art als Schlagwort (z. B. Vogel → Meise → Blaumeise). Schon analysierte Fotos werden im Hintergrund nachbestimmt.")}</p>
+        <dl>
+          <dt>{t("Artenliste")}</dt>
+          <dd>
+            <select value={s.settings.animalTier} onchange={setTier}>
+              <option value={1}>{t("Standard (rund {n} Arten)", { n: num(TIER_SPECIES[1]) })}</option>
+              <option value={2}>{t("Alle Erdteile (rund {n} Arten, {size})", { n: num(TIER_SPECIES[2]), size: tierSize(2) })}</option>
+              <option value={3}>{t("Weltweit (rund {n} Arten, {size})", { n: num(TIER_SPECIES[3]), size: tierSize(3) })}</option>
+            </select>
+          </dd>
+        </dl>
+        <p class="muted small">
+          {t("Die Standardliste kennt vor allem Tiere Europas, Vögel weltweit sowie häufige Safari- und Zootiere. Die größeren Listen kommen von GitHub und kennen auch Tiere anderer Erdteile; Arten aus Europa bleiben bevorzugt. Nach einem Wechsel werden Fotos mit Tieren im Hintergrund neu bestimmt.")}
+        </p>
+        {#if tierMissing}
+          <div class="actions">
+            <span class="muted small">{t("Bis die Liste geladen ist, gilt die Standardliste.")}</span>
+            <button class="btn" disabled={lib.aiPending(tierMissing)} onclick={() => tierMissing && download(tierMissing)}>{dlLabel(tierMissing, t("Liste herunterladen"))}</button>
+          </div>
+        {/if}
         {#if s.animalsProgress}
           <dl>
             <dt>{t("Analysiert")}</dt>

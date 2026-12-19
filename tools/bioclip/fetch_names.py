@@ -4,6 +4,7 @@
 #
 #   python tools/bioclip/fetch_names.py <datenordner von fetch_inat.py>
 import hashlib, json, os, sys, time, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 out = sys.argv[1]
 cache = os.path.join(out, "cache")
@@ -73,18 +74,26 @@ def query(q, vals):
                   "de_label": v("ld"), "en_label": v("le"), "de_wiki": v("wd"), "en_wiki": v("we"), "de_alias": [x for x in v("ades").split("|") if x]}
 
 
-for i in range(0, len(wanted), 200):
-    for v, rec in query(BY_INAT, " ".join(f'"{w}"' for w in wanted[i:i + 200])):
-        names[v("inat")] = rec
-    print(f"Namen {i}/{len(wanted)}", flush=True)
+# Drei Abfragen gleichzeitig (Wikidata erlaubt bis zu fünf je Adresse)
+def batches(vals, q):
+    chunks = [vals[i:i + 200] for i in range(0, len(vals), 200)]
+    with ThreadPoolExecutor(3) as pool:
+        # Kennung und Name gleich auslesen: `v` gilt nur für die aktuelle Zeile
+        run = lambda c: [({"inat": v("inat"), "sci": v("sci")}, rec) for v, rec in query(q, " ".join(c))]
+        for k, res in enumerate(pool.map(run, chunks)):
+            if k % 10 == 0:
+                print(f"Namen {200 * k}/{len(vals)}", flush=True)
+            yield from res
+
+
+for v, rec in batches([f'"{w}"' for w in wanted], BY_INAT):
+    names[v["inat"]] = rec
 # Arten ohne iNaturalist-Kennung in Wikidata: über den wissenschaftlichen Namen
 missing = [s for s in species if str(s["id"]) not in names]
 by_name = {s["name"]: str(s["id"]) for s in missing}
-for i in range(0, len(missing), 200):
-    vals = " ".join(json.dumps(s["name"]) for s in missing[i:i + 200])
-    for v, rec in query(BY_SCI, vals):
-        if v("sci") in by_name:
-            names[by_name[v("sci")]] = rec
+for v, rec in batches([json.dumps(s["name"]) for s in missing], BY_SCI):
+    if v["sci"] in by_name:
+        names[by_name[v["sci"]]] = rec
 print("über den Namen gefunden:", sum(1 for s in missing if str(s["id"]) in names), "von", len(missing), flush=True)
 json.dump(names, open(os.path.join(out, "names.json"), "w", encoding="utf8"), ensure_ascii=False)
 print("Namen:", len(names))

@@ -758,6 +758,23 @@ pub const BIOCLIP_FILE: &str = "bioclip2-vision-fp16.onnx";
 /// dem Modell heruntergeladen
 pub const BIOCLIP_TAXA_FILE: &str = "bioclip2-tierarten.bin";
 
+/// Größere Listen zur Wahl: Stufe 2 (die meistbeobachteten Tiere aller
+/// Erdteile) und Stufe 3 (weltweit), jeweils einschließlich der kleineren
+pub const BIOCLIP_TAXA_FILE_T2: &str = "bioclip2-tierarten-stufe2.bin";
+pub const BIOCLIP_TAXA_FILE_T3: &str = "bioclip2-tierarten-stufe3.bin";
+
+/// Höchste Stufe der Tierarten-Liste
+pub const MAX_TIER: u8 = 3;
+
+/// Dateiname der Tierarten-Liste einer Stufe (1 bis [`MAX_TIER`])
+pub fn taxa_file_for_tier(tier: u8) -> &'static str {
+    match tier {
+        2 => BIOCLIP_TAXA_FILE_T2,
+        3 => BIOCLIP_TAXA_FILE_T3,
+        _ => BIOCLIP_TAXA_FILE,
+    }
+}
+
 /// Ein Eintrag der Tierarten-Liste (Klasse, Gruppe oder Art)
 struct BioNode {
     parent: Option<usize>,
@@ -863,6 +880,18 @@ impl BioTaxonomy {
         }
     }
 
+    /// Bestimmung aus einem BioCLIP-Embedding: die erreichten Ebenen von grob
+    /// nach fein mit ihrer (aufsummierten) Wahrscheinlichkeit
+    pub fn classify(&self, image: &[f32]) -> Vec<(&str, f32)> {
+        let (own, agg) = self.probabilities(image);
+        let parents: Vec<Option<usize>> = self.nodes.iter().map(|n| n.parent).collect();
+        let depths: Vec<usize> = self.nodes.iter().map(|n| n.depth).collect();
+        descend(&parents, &depths, &own, &agg)
+            .into_iter()
+            .map(|i| (self.name(i), agg[i]))
+            .collect()
+    }
+
     /// Wahrscheinlichkeiten (eigene, aufsummierte) für ein BioCLIP-Embedding
     fn probabilities(&self, image: &[f32]) -> (Vec<f32>, Vec<f32>) {
         let logits: Vec<f32> = self
@@ -950,6 +979,11 @@ static SEARCH_NAMES: std::sync::RwLock<Option<std::collections::HashMap<String, 
 /// Ist die große Liste schon für die Suche bekannt?
 pub fn search_names_loaded() -> bool {
     SEARCH_NAMES.read_locked().is_some()
+}
+
+/// Namen vergessen (andere Liste gewählt); die nächste geladene setzt sie neu
+pub fn clear_search_names() {
+    *SEARCH_NAMES.write_locked() = None;
 }
 
 fn set_search_names(t: &BioTaxonomy) {
@@ -1090,15 +1124,11 @@ impl AnimalTagger {
             confidence: (p * animal).min(1.0),
         };
         match bioclip {
-            Some((image, tax)) => {
-                let (own, agg) = tax.probabilities(image);
-                let parents: Vec<Option<usize>> = tax.nodes.iter().map(|n| n.parent).collect();
-                let depths: Vec<usize> = tax.nodes.iter().map(|n| n.depth).collect();
-                descend(&parents, &depths, &own, &agg)
-                    .into_iter()
-                    .map(|i| tag(tax.name(i), agg[i]))
-                    .collect()
-            }
+            Some((image, tax)) => tax
+                .classify(image)
+                .into_iter()
+                .map(|(name, p)| tag(name, p))
+                .collect(),
             None => {
                 let logits: Vec<f32> = self
                     .nodes

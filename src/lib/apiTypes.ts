@@ -1087,6 +1087,8 @@ export interface AiSettings {
   learnStyle: boolean;
   /** Beim Start nicht mehr nach der GPU-Unterstützung für die KI fragen */
   gpuPromptDeclined: boolean;
+  /** Tierarten-Liste für BioCLIP 2: 1 mitgeliefert, 2 alle Erdteile, 3 weltweit */
+  animalTier: number;
 }
 
 /** Allgemeine Einstellungen (einstellungen.json) */
@@ -1185,6 +1187,11 @@ export interface AiStatus {
   /** Tierarten genauer (BioCLIP 2) installiert */
   animalsReady: boolean;
   animalsDownloadSize: number;
+  /** Größere Tierarten-Listen (Stufe 2 und 3) installiert */
+  animalsTier2Ready: boolean;
+  animalsTier2DownloadSize: number;
+  animalsTier3Ready: boolean;
+  animalsTier3DownloadSize: number;
   masksDownloadSize: number;
   denoiseReady: boolean;
   denoiseDownloadSize: number;
@@ -1211,7 +1218,18 @@ export interface AiStatus {
 /** Art eines gespeicherten Dokuments (siehe `lib/docs.ts`) */
 export type DocKind = "album" | "slideshow";
 
-export type AiComponent = "clip" | "masks" | "denoise" | "faces" | "repair" | "animals" | "upscale" | "relight" | "webgpu";
+export type AiComponent =
+  | "clip"
+  | "masks"
+  | "denoise"
+  | "faces"
+  | "repair"
+  | "animals"
+  | "animalsTier2"
+  | "animalsTier3"
+  | "upscale"
+  | "relight"
+  | "webgpu";
 
 export interface AiDownloadEvent {
   progress: { item: string; index: number; count: number; done: number; total: number | null } | null;

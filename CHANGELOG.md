@@ -6,6 +6,20 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Animal species: Settings → AI offers two larger species lists for BioCLIP 2, one for all
+  continents (about 34,000 species) and one worldwide (about 100,000), downloaded from GitHub.
+  Species from Europe keep their head start. After switching, photos with animals are
+  identified again in the background. On 250 iNaturalist photos from outside Europe, the
+  right species was named for 60 % instead of 33 %.
+
+### Changed
+- Search by content understands German queries much better. They are translated into English
+  word by word as before, but now with about 1,250 common words, set phrases ("bei Nacht",
+  "von innen"), inflected forms ("rotes", "Häuser") and compound words ("Frühstückstisch" →
+  "breakfast table"). In a test with 30 new queries on a real catalog, 62 % of the first 12
+  results fit the query instead of 40 %; English typed by hand reached 64 %.
+
 ## [1.2.20] – 2026-12-19
 
 ### Security

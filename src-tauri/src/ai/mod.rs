@@ -49,7 +49,8 @@ const MODEL_KEY: &str = models::MODEL_ID;
 const BATCH: usize = 16;
 /// Stand der Tierart-Schlagworte schon analysierter Fotos: 1 = mit CLIP
 /// nachgetragen, 3 = mit BioCLIP 2 und der großen Liste nachbestimmt (sobald
-/// es installiert ist; 2 war die erste, kleine Liste).
+/// es installiert ist; 2 war die erste, kleine Liste), 4 und 5 = mit den
+/// Listen der Stufen 2 und 3 (siehe `analysis::pending_target`).
 const ANIMAL_TAGS_CLIP: u32 = 1;
 const ANIMAL_TAGS_BIOCLIP: u32 = 3;
 /// Tierfotos je Durchgang beim Nachbestimmen mit BioCLIP (je Foto etwa
@@ -141,6 +142,9 @@ pub struct AiSettings {
     /// Beim Start nicht mehr fragen, ob die GPU-Laufzeit für die KI geladen
     /// und eingeschaltet werden soll (vom Nutzer abgelehnt)
     pub gpu_prompt_declined: bool,
+    /// Gewählte Tierarten-Liste für BioCLIP 2 (1 = mitgeliefert, 2 = alle
+    /// Erdteile, 3 = weltweit). Fehlt die Datei, gilt die mitgelieferte.
+    pub animal_tier: u8,
 }
 
 impl Default for AiSettings {
@@ -153,6 +157,7 @@ impl Default for AiSettings {
             faces: true,
             learn_style: true,
             gpu_prompt_declined: false,
+            animal_tier: 1,
         }
     }
 }
@@ -658,11 +663,19 @@ pub fn ai_set_settings(state: State<AppState>, settings: serde_json::Value) -> R
         start_develop_gpu(state.ai.guard_dir.clone());
     }
     let accel_changed = state.ai.settings.locked().accel != settings.accel;
+    let tier_changed = state.ai.settings.locked().animal_tier != settings.animal_tier;
     let gpu = settings.accel != Preference::Cpu;
     *state.ai.settings.locked() = settings;
     if accel_changed && runtime::is_loaded() {
         accel::set_use_gpu(gpu);
         unload_models(&state);
+    }
+    if tier_changed {
+        // Andere Tierarten-Liste: neu laden, Fotos mit Tier im Hintergrund
+        // nachbestimmen (siehe `animal_target`)
+        *state.ai.bioclip.locked() = None;
+        lumenkorn_ai::animals::clear_search_names();
+        load_search_names(&state);
     }
     if was_enabled && !now_enabled {
         // Ausgeschaltet: Modelle und Suchindex sofort freigeben. Was gerade

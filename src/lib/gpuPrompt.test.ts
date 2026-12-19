@@ -8,7 +8,7 @@ const WEBGPU = { backend: "webgpu", label: "WebGPU", version: "1", installed: fa
 /** Status, wie das Backend ihn liefert. Grundfall: Windows mit erkannter Karte. */
 function status(over: { settings?: object; devices?: unknown[]; runtimes?: unknown[]; info?: unknown } = {}): AiStatus {
   return {
-    settings: { enabled: true, autoTag: true, accel: "auto", developGpu: true, faces: true, learnStyle: true, gpuPromptDeclined: false, ...over.settings },
+    settings: { enabled: true, autoTag: true, accel: "auto", developGpu: true, faces: true, learnStyle: true, gpuPromptDeclined: false, animalTier: 1, ...over.settings },
     gpuRuntimes: over.runtimes ?? [WEBGPU],
     accel: {
       devices: over.devices ?? [AMD],

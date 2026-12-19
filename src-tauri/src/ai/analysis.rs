@@ -46,19 +46,68 @@ pub(super) fn animal_tagger(state: &AppState, loaded: &Loaded) -> Option<Arc<Ani
 pub(crate) struct BioAnimals {
     model: Bioclip,
     taxa: BioTaxonomy,
+    /// Stufe der Liste (siehe [`animal_tier`])
+    tier: u8,
+    /// Namen aller installierten Listen: Beim Nachbestimmen nach einem Wechsel
+    /// der Liste verschwinden so auch Arten, die nur in der alten standen
+    all_names: Vec<String>,
+}
+
+/// Stufe der Tierarten-Liste, die gilt: die gewählte, wenn sie installiert
+/// ist, sonst die mitgelieferte. `None` ohne BioCLIP.
+pub(super) fn animal_tier(state: &AppState) -> Option<u8> {
+    let status = models::status(&state.data_dir);
+    if !status.animals_ready {
+        return None;
+    }
+    let chosen = state.ai.settings.locked().animal_tier;
+    Some(match chosen {
+        3 if status.animals_tier3_ready => 3,
+        2 if status.animals_tier2_ready => 2,
+        _ => 1,
+    })
+}
+
+/// Namen aller installierten Tierarten-Listen
+fn installed_taxa_names(dir: &Path, loaded: &BioTaxonomy, tier: u8) -> Vec<String> {
+    let mut names: Vec<String> = loaded.names().into_iter().map(String::from).collect();
+    for other in 1..=lumenkorn_ai::animals::MAX_TIER {
+        let path = dir.join(lumenkorn_ai::animals::taxa_file_for_tier(other));
+        if other == tier || !path.is_file() {
+            continue;
+        }
+        match std::fs::read(&path)
+            .map_err(err)
+            .and_then(|b| BioTaxonomy::parse(&b).map_err(err))
+        {
+            Ok(t) => names.extend(t.names().into_iter().map(String::from)),
+            Err(e) => log::warn!("Tierarten-Liste {} nicht lesbar: {e}", path.display()),
+        }
+    }
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 /// BioCLIP 2 für genauere Tierarten, wenn installiert (sonst `None`: dann
 /// bestimmt CLIP die Arten).
 pub(super) fn bioclip_model(state: &AppState) -> Option<Arc<BioAnimals>> {
-    if !models::status(&state.data_dir).animals_ready {
-        return None;
+    let tier = animal_tier(state)?;
+    // Andere Liste gewählt oder installiert: neu laden
+    {
+        let mut slot = state.ai.bioclip.locked();
+        if slot.as_ref().is_some_and(|b| b.tier != tier) {
+            *slot = None;
+        }
     }
     let dir = models::animals_dir(&state.data_dir);
     lazy_model(state, &state.ai.bioclip, "BioCLIP 2", || {
+        let taxa = BioTaxonomy::load(&dir.join(lumenkorn_ai::animals::taxa_file_for_tier(tier)))
+            .map_err(err)?;
         Ok(BioAnimals {
-            taxa: BioTaxonomy::load(&dir.join(lumenkorn_ai::animals::BIOCLIP_TAXA_FILE))
-                .map_err(err)?,
+            all_names: installed_taxa_names(&dir, &taxa, tier),
+            taxa,
+            tier,
             model: Bioclip::load(&dir.join(lumenkorn_ai::animals::BIOCLIP_FILE)).map_err(err)?,
         })
     })
@@ -103,12 +152,14 @@ pub(super) fn bioclip_embeddings(
 /// Namen der großen Tierarten-Liste für die Suche bereitstellen (einmalig,
 /// ohne das Modell zu laden)
 pub(crate) fn load_search_names(state: &AppState) {
-    if lumenkorn_ai::animals::search_names_loaded()
-        || !models::status(&state.data_dir).animals_ready
-    {
+    if lumenkorn_ai::animals::search_names_loaded() {
         return;
     }
-    let path = models::animals_dir(&state.data_dir).join(lumenkorn_ai::animals::BIOCLIP_TAXA_FILE);
+    let Some(tier) = animal_tier(state) else {
+        return;
+    };
+    let path =
+        models::animals_dir(&state.data_dir).join(lumenkorn_ai::animals::taxa_file_for_tier(tier));
     if let Err(e) = BioTaxonomy::load(&path) {
         log::warn!("Tierarten-Liste nicht lesbar: {e}");
     }
@@ -120,25 +171,31 @@ pub(super) fn tags_changed(app: &AppHandle, items: &[(i64, Vec<(String, f64)>)])
     let _ = app.emit("tags-changed", serde_json::json!({ "ids": ids }));
 }
 
-/// Ziel des Nachtragens (siehe [`ANIMAL_TAGS_CLIP`]), `None`, wenn erreicht
-pub(super) fn animal_target(state: &AppState, bio_ready: bool) -> Option<u32> {
+/// Ziel des Nachtragens (siehe [`ANIMAL_TAGS_CLIP`]) mit BioCLIP und der
+/// Liste dieser Stufe bzw. ohne (`None`); `None`, wenn erreicht
+pub(super) fn animal_target(state: &AppState, bio_tier: Option<u8>) -> Option<u32> {
     let path = models::ai_dir(&state.data_dir).join(ANIMAL_TAGS_FILE);
     let done: u32 = lumenkorn_develop::fsutil::load_json_or_default(&path);
-    let target = if bio_ready {
-        ANIMAL_TAGS_BIOCLIP
-    } else {
-        ANIMAL_TAGS_CLIP
-    };
-    (done < target).then_some(target)
+    pending_target(done, bio_tier)
+}
+
+/// Mit BioCLIP gilt jede andere Liste als neues Ziel, auch eine kleinere;
+/// mit CLIP allein ergänzt es nur und läuft nicht nach BioCLIP noch einmal.
+fn pending_target(done: u32, bio_tier: Option<u8>) -> Option<u32> {
+    match bio_tier {
+        Some(tier) => {
+            let target = ANIMAL_TAGS_BIOCLIP + u32::from(tier.max(1)) - 1;
+            (done != target).then_some(target)
+        }
+        None => (done < ANIMAL_TAGS_CLIP).then_some(ANIMAL_TAGS_CLIP),
+    }
 }
 
 /// Stand der Tiererkennung mit BioCLIP (durchgesehene Fotos, alle
 /// analysierten; nach dem Nachbestimmen alle); `None` ohne BioCLIP.
 pub(super) fn animal_progress(state: &AppState) -> Option<Progress> {
-    if !models::status(&state.data_dir).animals_ready {
-        return None;
-    }
-    let after = match animal_target(state, true) {
+    let tier = animal_tier(state)?;
+    let after = match animal_target(state, Some(tier)) {
         None => i64::MAX,
         Some(target) => {
             let g = state.ai.animal_backfill.locked();
@@ -165,8 +222,9 @@ pub struct Progress {
 /// Tier-Schlagworte). `true`: es gibt noch mehr.
 pub(super) fn animal_backfill(app: &AppHandle, state: &AppState) -> Result<bool, Error> {
     let path = models::ai_dir(&state.data_dir).join(ANIMAL_TAGS_FILE);
-    let bio_ready = models::status(&state.data_dir).animals_ready;
-    let Some(target) = animal_target(state, bio_ready) else {
+    let bio_tier = animal_tier(state);
+    let bio_ready = bio_tier.is_some();
+    let Some(target) = animal_target(state, bio_tier) else {
         return Ok(false);
     };
     let after = {
@@ -258,7 +316,7 @@ pub(super) fn animal_backfill(app: &AppHandle, state: &AppState) -> Result<bool,
     }
     let bios = bioclip_embeddings(state, Some(&bio), &animals, &images, &clips);
     let mut names = lumenkorn_ai::animals::all_names();
-    names.extend(bio.taxa.names());
+    names.extend(bio.all_names.iter().map(String::as_str));
     let name_set: std::collections::HashSet<&str> = names.iter().copied().collect();
     let items: Vec<(i64, Vec<(String, f64)>)> = ok
         .iter()
@@ -438,4 +496,26 @@ pub fn ai_retag_all(state: State<AppState>) -> Result<(), Error> {
     *state.ai.load_error.locked() = None;
     state.worker.submit(Job::Ai);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn animal_target_follows_the_chosen_list() {
+        // Nur CLIP: einmal ergänzen, nach BioCLIP nicht noch einmal
+        assert_eq!(pending_target(0, None), Some(ANIMAL_TAGS_CLIP));
+        assert_eq!(pending_target(ANIMAL_TAGS_CLIP, None), None);
+        assert_eq!(pending_target(ANIMAL_TAGS_BIOCLIP, None), None);
+        // BioCLIP mit der mitgelieferten Liste: wie bisher (3)
+        assert_eq!(pending_target(ANIMAL_TAGS_CLIP, Some(1)), Some(3));
+        assert_eq!(pending_target(2, Some(1)), Some(3));
+        assert_eq!(pending_target(3, Some(1)), None);
+        // Größere Liste gewählt und wieder zurück: jedes Mal nachbestimmen
+        assert_eq!(pending_target(3, Some(2)), Some(4));
+        assert_eq!(pending_target(4, Some(3)), Some(5));
+        assert_eq!(pending_target(5, Some(1)), Some(3));
+        assert_eq!(pending_target(5, Some(3)), None);
+    }
 }

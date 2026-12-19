@@ -136,7 +136,11 @@ pub(super) fn download_one(
             | Component::Relight,
         ) => ensure_runtime(state).err().map(|e| e.to_string()),
         // Tierarten: schon analysierte Fotos im Hintergrund nachbestimmen
-        (Ok(()), Component::Animals) => {
+        (Ok(()), Component::Animals | Component::AnimalsTier2 | Component::AnimalsTier3) => {
+            // Eine größere Liste ist da: mit ihr neu laden (falls gewählt)
+            *state.ai.bioclip.locked() = None;
+            lumenkorn_ai::animals::clear_search_names();
+            load_search_names(state);
             let e = ensure_runtime(state).err().map(|e| e.to_string());
             if e.is_none() {
                 state.worker.submit(Job::Ai);

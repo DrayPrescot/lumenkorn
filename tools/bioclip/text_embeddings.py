@@ -6,7 +6,10 @@
 # (Hugging Face, DrayPrescot/bioclip2-onnx):
 #
 #   pip install torch open_clip_torch
-#   python tools/bioclip/text_embeddings.py <ausgabe.bin>
+#   python tools/bioclip/text_embeddings.py <ausgabe.bin> [liste.tsv]
+#
+# Ohne Liste tools/bioclip/tierarten.tsv; für die Stufen 2 und 3 die Datei,
+# die build_taxonomy.py mit der Stufe schreibt.
 #
 # Datei (little-endian): "LKTA", Version (u32), Anzahl (u32), Dimension (u32);
 # je Knoten: Elternindex (i32, -1 = Klasse), Rang (u8: 0 Klasse, 1 Gruppe,
@@ -25,7 +28,8 @@ import torch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 out = sys.argv[1]
-rows = list(csv.DictReader(open(os.path.join(HERE, "tierarten.tsv"), encoding="utf8"), delimiter="\t"))
+tsv = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "tierarten.tsv")
+rows = list(csv.DictReader(open(tsv, encoding="utf8"), delimiter="\t"))
 index = {r["key"]: i for i, r in enumerate(rows)}
 RANK = {"class": 0, "group": 1, "species": 2}
 

@@ -89,6 +89,12 @@ pub enum Component {
     Webgpu,
     /// Tierarten genauer bestimmen (BioCLIP 2, Bildteil)
     Animals,
+    /// Größere Tierarten-Liste für BioCLIP 2: Stufe 2 (alle Erdteile)
+    #[serde(rename = "animalsTier2")]
+    AnimalsTier2,
+    /// Größere Tierarten-Liste für BioCLIP 2: Stufe 3 (weltweit)
+    #[serde(rename = "animalsTier3")]
+    AnimalsTier3,
     /// Super-Auflösung (2xNomosUni Compact)
     Upscale,
     /// Oberfläche für die Neubelichtung (MoGe-2)
@@ -239,6 +245,29 @@ fn default_animals() -> Vec<FileSpec> {
     ]
 }
 
+/// Die größeren Tierarten-Listen (`tools/bioclip`, Stufe 2 und 3), als
+/// Dateien eines Releases im Repository
+const BIOCLIP_TIERS: &str =
+    "https://github.com/DrayPrescot/lumenkorn/releases/download/bioclip-tierarten-1";
+
+fn default_animals_tier2() -> Vec<FileSpec> {
+    vec![FileSpec::pinned(
+        crate::animals::BIOCLIP_TAXA_FILE_T2,
+        format!("{BIOCLIP_TIERS}/{}", crate::animals::BIOCLIP_TAXA_FILE_T2),
+        29_292_238,
+        "fea0ae66e54401cb51a2487016acbf1995c96d8565664a608ff6d7f7effb98fb",
+    )]
+}
+
+fn default_animals_tier3() -> Vec<FileSpec> {
+    vec![FileSpec::pinned(
+        crate::animals::BIOCLIP_TAXA_FILE_T3,
+        format!("{BIOCLIP_TIERS}/{}", crate::animals::BIOCLIP_TAXA_FILE_T3),
+        83_695_246,
+        "a3b288cafd18afa4cc184744648c45c2e502283c0d168f0fcacf529d526ded0a",
+    )]
+}
+
 pub fn faces_dir(data_dir: &Path) -> PathBuf {
     ai_dir(data_dir).join("gesichter")
 }
@@ -356,6 +385,10 @@ pub struct Manifest {
     pub repair: Vec<FileSpec>,
     #[serde(default = "default_animals")]
     pub animals: Vec<FileSpec>,
+    #[serde(default = "default_animals_tier2")]
+    pub animals_tier2: Vec<FileSpec>,
+    #[serde(default = "default_animals_tier3")]
+    pub animals_tier3: Vec<FileSpec>,
     #[serde(default = "default_upscale")]
     pub upscale: Vec<FileSpec>,
     #[serde(default = "default_relight")]
@@ -449,6 +482,8 @@ fn component_files(m: &Manifest, c: Component) -> &[FileSpec] {
         Component::Faces => &m.faces,
         Component::Repair => &m.repair,
         Component::Animals => &m.animals,
+        Component::AnimalsTier2 => &m.animals_tier2,
+        Component::AnimalsTier3 => &m.animals_tier3,
         Component::Upscale => &m.upscale,
         Component::Relight => &m.relight,
         Component::Webgpu => &[],
@@ -462,7 +497,9 @@ fn component_dir(data_dir: &Path, c: Component) -> PathBuf {
         Component::Denoise => denoise_dir(data_dir),
         Component::Faces => faces_dir(data_dir),
         Component::Repair => repair_dir(data_dir),
-        Component::Animals => animals_dir(data_dir),
+        Component::Animals | Component::AnimalsTier2 | Component::AnimalsTier3 => {
+            animals_dir(data_dir)
+        }
         Component::Upscale => upscale_dir(data_dir),
         Component::Relight => relight_dir(data_dir),
         Component::Webgpu => accel::runtime_dir(&ai_dir(data_dir), Backend::Webgpu),
@@ -563,6 +600,8 @@ pub fn default_manifest() -> Manifest {
         faces: default_faces(),
         repair: default_repair(),
         animals: default_animals(),
+        animals_tier2: default_animals_tier2(),
+        animals_tier3: default_animals_tier3(),
         upscale: default_upscale(),
         relight: default_relight(),
     }
@@ -626,7 +665,16 @@ fn check_url(url: &str, needs_https: bool) -> std::result::Result<(), String> {
 /// dürfen den Modellordner nicht verlassen, Adressen müssen http(s) sein.
 fn validate_manifest(m: &Manifest) -> std::result::Result<(), String> {
     let lists = [
-        &m.model, &m.masks, &m.denoise, &m.faces, &m.repair, &m.animals, &m.upscale, &m.relight,
+        &m.model,
+        &m.masks,
+        &m.denoise,
+        &m.faces,
+        &m.repair,
+        &m.animals,
+        &m.animals_tier2,
+        &m.animals_tier3,
+        &m.upscale,
+        &m.relight,
     ];
     for f in lists.into_iter().flatten() {
         if !is_plain_name(&f.name) {
@@ -685,6 +733,11 @@ pub struct Status {
     /// Tierarten genauer (BioCLIP 2) installiert
     pub animals_ready: bool,
     pub animals_download_size: u64,
+    /// Größere Tierarten-Listen installiert (Stufe 2 und 3) und ihre Größe
+    pub animals_tier2_ready: bool,
+    pub animals_tier2_download_size: u64,
+    pub animals_tier3_ready: bool,
+    pub animals_tier3_download_size: u64,
     /// Super-Auflösung installiert (das lokal erzeugte Modell)
     pub upscale_ready: bool,
     pub upscale_download_size: u64,
@@ -775,6 +828,8 @@ pub fn status(data_dir: &Path) -> Status {
     let (faces_ready, faces_download_size) = need(Component::Faces);
     let (repair_ready, repair_download_size) = need(Component::Repair);
     let (animals_ready, animals_download_size) = need(Component::Animals);
+    let (animals_tier2_ready, animals_tier2_download_size) = need(Component::AnimalsTier2);
+    let (animals_tier3_ready, animals_tier3_download_size) = need(Component::AnimalsTier3);
     let (relight_ready, relight_download_size) = need(Component::Relight);
     // Entrauschen: geladen wird die PyTorch-Datei, fertig ist es erst mit dem
     // daraus erzeugten ONNX-Modell – daher nicht über die Dateiliste.
@@ -818,6 +873,10 @@ pub fn status(data_dir: &Path) -> Status {
         upscale_download_size,
         animals_ready,
         animals_download_size,
+        animals_tier2_ready,
+        animals_tier2_download_size,
+        animals_tier3_ready,
+        animals_tier3_download_size,
         repair_ready,
         repair_download_size,
         faces_ready,

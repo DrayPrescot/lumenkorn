@@ -8,7 +8,11 @@
 # Die handgepflegten Einträge aus taxa.tsv haben Vorrang (Namen) und ergänzen
 # fehlende Arten (z. B. Haustiere, die iNaturalist als „nicht wild“ ausblendet).
 #
-#   python tools/bioclip/build_taxonomy.py <datenordner von fetch_*.py>
+#   python tools/bioclip/build_taxonomy.py <datenordner von fetch_*.py> [stufe]
+#
+# Stufe 1 (Standard) schreibt tools/bioclip/tierarten.tsv, die Liste, die mit
+# dem Modell kommt. Stufe 2 und 3 (fetch_inat.py mit derselben Stufe) schreiben
+# <datenordner>/tierarten-stufe<N>.tsv mit allen Arten bis zu dieser Stufe.
 #
 # Spalten: key, parent, rank (class/group/species), deutsch, english,
 # scientific, prior, prompt (Text für BioCLIP 2)
@@ -16,7 +20,10 @@
 # prior: Logarithmus der Häufigkeit in der Region (Beobachtungen relativ zur
 # zehnthäufigsten Art der jeweiligen Auswahl, höchstens 1). Ähnliche Arten
 # aus anderen Erdteilen (Kanadareiher statt Graureiher) sind auf Fotos aus
-# Europa unwahrscheinlich; Vögel weltweit zählen daher nur schwach.
+# Europa unwahrscheinlich; Vögel weltweit zählen daher nur schwach, ebenso
+# alle Listen der Stufen 2 und 3 außer Europa. Jede Stufe rechnet nur mit den
+# Listen bis zu ihrer Stufe, Stufe 1 bleibt so, wie sie ohne die anderen wäre.
+import collections
 import csv
 import json
 import math
@@ -25,8 +32,17 @@ import re
 import sys
 
 data = sys.argv[1]
+TIER = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 HERE = os.path.dirname(os.path.abspath(__file__))
 species = json.load(open(os.path.join(data, "species.json"), encoding="utf8"))
+# Stufe jeder Liste (fetch_inat.py); fehlt die Datei, gab es nur Stufe 1
+src_path = os.path.join(data, "sources.json")
+source_tier = json.load(open(src_path, encoding="utf8")) if os.path.exists(src_path) else {}
+for s_ in species:
+    s_["counts"] = {k: v for k, v in s_["counts"].items() if source_tier.get(k, 1) <= TIER}
+species = [s_ for s_ in species if s_["counts"]]
+for s_ in species:
+    s_["count"] = max(s_["counts"].values())
 anc = {int(k): v for k, v in json.load(open(os.path.join(data, "ancestors.json"), encoding="utf8")).items()}
 names = json.load(open(os.path.join(data, "names.json"), encoding="utf8"))
 curated = list(csv.DictReader(open(os.path.join(HERE, "taxa.tsv"), encoding="utf8"), delimiter="\t"))
@@ -91,6 +107,11 @@ def pick(n, lang, sci):
 
 
 SOURCE_WEIGHT = {"Vögel weltweit": 0.05}
+# Stufen 2 und 3: nur Europa zählt voll
+EUROPE_SOURCES = {"Europa Tiere (Stufe 2)"}
+for k, t in source_tier.items():
+    if t >= 2 and k not in EUROPE_SOURCES:
+        SOURCE_WEIGHT[k] = 0.05
 PRIOR_MIN = 1e-3
 tenth = {}
 for s_ in species:
@@ -106,6 +127,12 @@ def prior(s):
 
 # Handgepflegte Arten ohne Zählung (Zoo- und Haustiere, Rassen)
 CURATED_PRIOR = math.log(0.1)
+
+
+def word_prefixes(n):
+    """Kürzere Anfänge aus ganzen Wörtern („A b c“ → „A“, „A b“)"""
+    w = n.split(" ")
+    return [" ".join(w[:i]) for i in range(1, len(w))]
 
 
 def cap(s):
@@ -207,14 +234,22 @@ for k in order:
     sci_count[nodes[k]["scientific"]] = sci_count.get(nodes[k]["scientific"], 0) + 1
 
 
-def related(a, b):
-    return a == b or a.startswith(b + " ") or b.startswith(a + " ")
-
-
+# Verwandt: gleicher Name, oder einer ist der Anfang des anderen (Art und
+# Unterart bzw. Hausform: „Canis lupus“, „Canis lupus familiaris“). Über
+# Zählungen statt jeder mit jedem (bei 100 000 Arten sonst Stunden).
 species_sci = [nodes[k]["scientific"] for k in order if nodes[k]["rank"] == "species"]
+sci_n = collections.Counter(species_sci)
+prefix_n = collections.Counter(p for n in species_sci for p in word_prefixes(n))
+
+
+def related_count(n):
+    """Zahl der Arten, die mit `n` verwandt sind (sie selbst eingeschlossen)"""
+    return sci_n[n] + sum(sci_n[p] for p in word_prefixes(n)) + prefix_n[n]
+
+
 for k in order:
     nd = nodes[k]
-    twin = nd["rank"] == "species" and sum(related(nd["scientific"], o) for o in species_sci) > 1
+    twin = nd["rank"] == "species" and related_count(nd["scientific"]) > 1
     nd["prompt"] = f"a photo of {nd['path']}" + (f" with common name {nd['english'].lower()}" if twin else "") + "."
 
 # Gruppen und Klassen: Wert ihrer häufigsten Art (Kinder stehen hinter den Eltern)
@@ -226,7 +261,7 @@ for k in reversed(order):
 for nd in nodes.values():
     nd["prior"] = f"{nd['prior']:.3f}"
 
-out = os.path.join(HERE, "tierarten.tsv")
+out = os.path.join(HERE, "tierarten.tsv") if TIER == 1 else os.path.join(data, f"tierarten-stufe{TIER}.tsv")
 with open(out, "w", encoding="utf8", newline="") as f:
     w = csv.DictWriter(f, fieldnames=["key", "parent", "rank", "deutsch", "english", "scientific", "prior", "prompt"], delimiter="\t", lineterminator="\n", extrasaction="ignore")
     w.writeheader()

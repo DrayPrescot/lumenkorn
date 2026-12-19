@@ -340,6 +340,8 @@ function withCount(p: Project): Project {
 let mockLearnStyle = true;
 let mockAiEnabled = true;
 let mockGpuDeclined = false;
+let mockAnimalTier = 1;
+const mockTierReady = { animalsTier2: false, animalsTier3: false };
 let mockMemorySaver: "auto" | "on" | "off" = "auto";
 let mockCullSamples = 34;
 let mockMapEnabled = true;
@@ -509,7 +511,7 @@ export const mock = {
         return out(img.snapshots);
       }
       case "ai_status":
-        return out({ runtimePath: null, runtimeDownloadable: true, modelReady: false, missing: ["vision.onnx", "text.onnx", "vocab.json", "merges.txt"], downloadSize: 161_000_000, modelDir: "(Mock)", masksReady: true, skyReady: true, partsReady: true, samReady: true, masksDownloadSize: 0, repairReady: false, repairDownloadSize: 92_600_000, animalsReady: false, animalsDownloadSize: 617_541_715, denoiseReady: false, denoiseDownloadSize: 131_000_000, upscaleReady: mockUpscaleReady, upscaleDownloadSize: 2_406_816, relightReady: true, relightDownloadSize: 140_852_051, gpuRuntimes: [{ backend: "webgpu", label: "WebGPU (Vulkan)", version: "1.27.0", installed: false, downloadSize: 25_163_729 }], accel: { active: { library: null, gpuEnabled: false, gpuError: null, placements: [] }, devices: [{ vendor: "AMD", name: "Radeon RX 7900 XTX / XT / GRE", memory: 25_753_026_560, discrete: true }], restartRequired: false, develop: { enabled: true, available: true, info: { name: "AMD Radeon RX 7900 XTX (RADV NAVI31)", backend: "Vulkan", kind: "discrete", driver: "radv Mesa" }, error: null } }, crashNotice: null, animalsProgress: null, downloading: false, loaded: false, error: null, analyzed: 0, total: images.length, settings: { enabled: mockAiEnabled, autoTag: true, accel: "auto", developGpu: true, faces: true, learnStyle: mockLearnStyle, gpuPromptDeclined: mockGpuDeclined } });
+        return out({ runtimePath: null, runtimeDownloadable: true, modelReady: false, missing: ["vision.onnx", "text.onnx", "vocab.json", "merges.txt"], downloadSize: 161_000_000, modelDir: "(Mock)", masksReady: true, skyReady: true, partsReady: true, samReady: true, masksDownloadSize: 0, repairReady: false, repairDownloadSize: 92_600_000, animalsReady: true, animalsDownloadSize: 617_541_715, animalsTier2Ready: mockTierReady.animalsTier2, animalsTier2DownloadSize: 29_292_238, animalsTier3Ready: mockTierReady.animalsTier3, animalsTier3DownloadSize: 83_695_246, denoiseReady: false, denoiseDownloadSize: 131_000_000, upscaleReady: mockUpscaleReady, upscaleDownloadSize: 2_406_816, relightReady: true, relightDownloadSize: 140_852_051, gpuRuntimes: [{ backend: "webgpu", label: "WebGPU (Vulkan)", version: "1.27.0", installed: false, downloadSize: 25_163_729 }], accel: { active: { library: null, gpuEnabled: false, gpuError: null, placements: [] }, devices: [{ vendor: "AMD", name: "Radeon RX 7900 XTX / XT / GRE", memory: 25_753_026_560, discrete: true }], restartRequired: false, develop: { enabled: true, available: true, info: { name: "AMD Radeon RX 7900 XTX (RADV NAVI31)", backend: "Vulkan", kind: "discrete", driver: "radv Mesa" }, error: null } }, crashNotice: null, animalsProgress: null, downloading: false, loaded: false, error: null, analyzed: 0, total: images.length, settings: { enabled: mockAiEnabled, autoTag: true, accel: "auto", developGpu: true, faces: true, learnStyle: mockLearnStyle, gpuPromptDeclined: mockGpuDeclined, animalTier: mockAnimalTier } });
       case "style_status":
         // Beispielhafter Lernstand für die Vorschau
         return out({
@@ -859,17 +861,20 @@ export const mock = {
         mockLearnStyle = a.settings?.learnStyle ?? mockLearnStyle;
         mockAiEnabled = a.settings?.enabled ?? mockAiEnabled;
         mockGpuDeclined = a.settings?.gpuPromptDeclined ?? mockGpuDeclined;
+        mockAnimalTier = a.settings?.animalTier ?? mockAnimalTier;
         return out(null);
       case "ai_retag_all":
       case "ai_cancel_download":
         return out(null);
       case "ai_download":
         // Nur das kleine Upscale-Modell lässt sich in der Vorschau „laden“
-        if (a.component === "upscale") {
-          const ev = (finished: boolean) => ({ progress: null, component: "upscale", queued: [], finished, error: null });
+        if (a.component === "upscale" || a.component === "animalsTier2" || a.component === "animalsTier3") {
+          const c = a.component;
+          const ev = (finished: boolean) => ({ progress: null, component: c, queued: [], finished, error: null });
           setTimeout(() => mockEmit("ai-download", ev(false)), 50);
           setTimeout(() => {
-            mockUpscaleReady = true;
+            if (c === "upscale") mockUpscaleReady = true;
+            else mockTierReady[c as keyof typeof mockTierReady] = true;
             mockEmit("ai-download", ev(true));
           }, 900);
           return out(null);

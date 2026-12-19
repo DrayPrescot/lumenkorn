@@ -508,11 +508,16 @@ und Gruppen; eine Gruppe zählt mit ihren Arten zusammen, und vergeben wird nur,
 Texte für BioCLIP sind die taxonomischen Namen (*Animalia Chordata Aves Passeriformes Paridae Cyanistes
 caeruleus*), vorab berechnet (`tools/bioclip`) und zusammen mit dem Modell geladen. Schon analysierte Fotos bekommen die Tierarten im
 Hintergrund; ersetzt werden dabei nur Tier-Schlagworte, andere bleiben unberührt. Die Inhaltssuche
-versteht die Tiernamen ebenfalls („Blaumeise“).
+versteht die Tiernamen ebenfalls („Blaumeise“). Unter Einstellungen → KI gibt es zwei größere
+Artenlisten zum Nachladen (von GitHub): alle Erdteile (rund 34 000 Arten) und weltweit (rund 100 000). Arten
+aus Europa behalten dabei ihren Vorsprung; nach einem Wechsel werden Fotos mit Tieren im Hintergrund
+neu bestimmt.
 
 Für die Inhaltssuche den Schalter „KI“ im Suchfeld anklicken und z. B. „Hund am Strand“ eingeben.
-Deutsche Wörter aus dem Vokabular werden für CLIP ins Englische übertragen; englische Beschreibungen
-funktionieren am besten. Gesucht wird innerhalb des gewählten Ordners, Projekts oder der Person.
+Deutsche Anfragen überträgt Lumenkorn vorher Wort für Wort ins Englische, das CLIP am besten versteht:
+mit dem Vokabular, einem Grundwortschatz von rund 1 250 Wörtern, festen Wendungen („bei Nacht“, „von
+innen“), gebeugten Formen („rotes“, „Häuser“) und zusammengesetzten Wörtern („Frühstückstisch“ →
+„breakfast table“). Unbekannte Wörter bleiben, wie sie sind. Gesucht wird innerhalb des gewählten Ordners, Projekts oder der Person.
 
 ### Rauschreduzierung
 
