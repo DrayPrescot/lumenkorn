@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.20] – 2026-12-19
+
 ### Security
 - Photos and previews may be read across origins only by Lumenkorn's own interface instead of
   any origin.
@@ -17,6 +19,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
   archives are skipped when looking for a file.
 
 ### Changed
+- Updated dependencies: Tauri 2.13 (with the dialog plugin 2.9), Svelte 5.60, Vite 8.4,
+  ureq 3.6, zip 9.9, sha2 0.11.3 and a few smaller patch releases. Building Lumenkorn now
+  needs Rust 1.94 or newer.
 - Faster: the vertical blur for local adjustments (about three times), sharpening, the guided
   filter, the data handling around AI denoise, and copying settings to many photos (one query
   instead of one per photo). The GPU reuses its buffers for curves, lights and shadows.
@@ -34,13 +39,6 @@ and the project uses [Semantic Versioning](https://semver.org/).
   now report errors instead of failing silently.
 - Escape closes the menus for adding masks and repairs.
 - White balance can no longer divide by zero with extreme settings.
-
-## [1.2.20] – 2026-12-19
-
-### Changed
-- Updated dependencies: Tauri 2.13 (with the dialog plugin 2.9), Svelte 5.60, Vite 8.4,
-  ureq 3.6, zip 9.9, sha2 0.11.3 and a few smaller patch releases. Building Lumenkorn now
-  needs Rust 1.94 or newer.
 
 ## [1.2.19] – 2026-12-13
 
