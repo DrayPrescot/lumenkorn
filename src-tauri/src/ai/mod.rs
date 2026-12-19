@@ -45,7 +45,15 @@ pub use superres::*;
 
 /// Kennung, unter der Embeddings im Katalog stehen. Ein anderes Modell bekommt
 /// eine andere Kennung, damit nie Vektoren verschiedener Modelle gemischt werden.
-const MODEL_KEY: &str = models::MODEL_ID;
+pub(super) fn active_model_key(state: &AppState) -> &'static str {
+    let use_pro = state.ai.settings.locked().quality == AiQuality::Pro
+        && models::status(&state.data_dir).clip_pro_ready;
+    if use_pro {
+        models::SIGLIP2_MODEL_ID
+    } else {
+        models::MODEL_ID
+    }
+}
 const BATCH: usize = 16;
 /// Stand der Tierart-Schlagworte schon analysierter Fotos: 1 = mit CLIP
 /// nachgetragen, 3 = mit BioCLIP 2 und der großen Liste nachbestimmt (sobald
@@ -121,6 +129,18 @@ struct Loaded {
     tagger: Arc<Tagger>,
 }
 
+/// Optionale Modellqualität für unterstützte Bereiche (Motiv & Gesichter):
+/// `Standard` nutzt die schnellen, sparsamen Basismodelle (IS-Net, SFace);
+/// `Pro` nutzt die größeren, genaueren Open-Source-Modelle (BiRefNet Lite [MIT],
+/// AuraFace-v1 [Apache 2.0]), sofern sie heruntergeladen sind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AiQuality {
+    #[default]
+    Standard,
+    Pro,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AiSettings {
@@ -141,6 +161,10 @@ pub struct AiSettings {
     /// Beim Start nicht mehr fragen, ob die GPU-Laufzeit für die KI geladen
     /// und eingeschaltet werden soll (vom Nutzer abgelehnt)
     pub gpu_prompt_declined: bool,
+    /// Zentrale Modellqualität: Standard (IS-Net, SFace, CLIP) oder Pro (BiRefNet Lite, AuraFace-v1, SigLIP 2)
+    pub quality: AiQuality,
+    /// BioCLIP-Wörterbuchstufe (1 = Standard, 2 = Erweitert, 3 = Vollständig)
+    pub bioclip_tier: u8,
 }
 
 impl Default for AiSettings {
@@ -153,6 +177,8 @@ impl Default for AiSettings {
             faces: true,
             learn_style: true,
             gpu_prompt_declined: false,
+            quality: AiQuality::Standard,
+            bioclip_tier: 1,
         }
     }
 }
@@ -545,7 +571,8 @@ fn ensure_loaded(state: &AppState) -> Result<Loaded, Error> {
         return Ok(l);
     }
     let status = models::status(&state.data_dir);
-    if !status.model_ready {
+    let use_pro = state.ai.settings.locked().quality == AiQuality::Pro && status.clip_pro_ready;
+    if !use_pro && !status.model_ready {
         return Err(Error::Invalid(
             tr_s(
                 "KI-Modell ist nicht installiert",
@@ -557,8 +584,20 @@ fn ensure_loaded(state: &AppState) -> Result<Loaded, Error> {
     ensure_runtime(state)?;
     let result = (|| -> lumenkorn_ai::Result<Loaded> {
         let t = std::time::Instant::now();
-        let _g = model_guard(state, tr_s("CLIP (Verschlagwortung)", "CLIP (keywording)"));
-        let clip = Arc::new(Clip::load(&models::model_dir(&state.data_dir))?);
+        let label = if use_pro {
+            tr_s(
+                "SigLIP 2 (Verschlagwortung, Pro)",
+                "SigLIP 2 (keywording, Pro)",
+            )
+        } else {
+            tr_s("CLIP (Verschlagwortung)", "CLIP (keywording)")
+        };
+        let _g = model_guard(state, label);
+        let clip = Arc::new(if use_pro {
+            Clip::load_siglip2(&models::siglip2_dir(&state.data_dir))?
+        } else {
+            Clip::load(&models::model_dir(&state.data_dir))?
+        });
         let tagger = Arc::new(Tagger::new(&clip, vocab::default_groups())?);
         log::info!("KI-Modell geladen in {:.2?}", t.elapsed());
         Ok(Loaded { clip, tagger })
@@ -658,8 +697,23 @@ pub fn ai_set_settings(state: State<AppState>, settings: serde_json::Value) -> R
         start_develop_gpu(state.ai.guard_dir.clone());
     }
     let accel_changed = state.ai.settings.locked().accel != settings.accel;
+    let quality_changed = state.ai.settings.locked().quality != settings.quality;
+    let bioclip_changed = state.ai.settings.locked().bioclip_tier != settings.bioclip_tier;
     let gpu = settings.accel != Preference::Cpu;
     *state.ai.settings.locked() = settings;
+    if quality_changed {
+        *state.ai.loaded.locked() = None;
+        *state.ai.animals.locked() = None;
+        *state.ai.load_error.locked() = None;
+        *state.ai.subject.locked() = None;
+        *state.people.load_error.locked() = None;
+        forget_in_index(&state, None);
+        state.people.invalidate();
+        crate::people::release_models(&state);
+    }
+    if bioclip_changed {
+        *state.ai.bioclip.locked() = None;
+    }
     if accel_changed && runtime::is_loaded() {
         accel::set_use_gpu(gpu);
         unload_models(&state);

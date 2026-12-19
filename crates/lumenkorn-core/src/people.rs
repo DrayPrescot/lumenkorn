@@ -175,6 +175,9 @@ fn from_blob(b: &[u8]) -> Vec<f32> {
 }
 
 fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() {
+        return 0.0;
+    }
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
@@ -201,6 +204,9 @@ impl Cluster {
         if self.sum.is_empty() {
             self.sum = vec![0.0; e.len()];
             self.confirmed_sum = vec![0.0; e.len()];
+        } else if self.sum.len() != e.len() {
+            // Embeddings unterschiedlicher Modelle (SFace 128 vs. AuraFace 512) nie mischen
+            return;
         }
         for (s, x) in self.sum.iter_mut().zip(e) {
             *s += x;

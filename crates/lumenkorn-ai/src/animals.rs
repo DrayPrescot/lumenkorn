@@ -756,7 +756,21 @@ pub const BIOCLIP_FILE: &str = "bioclip2-vision-fp16.onnx";
 /// Tierarten-Liste für BioCLIP 2 (rund 10 000 Arten mit Namen, Einordnung
 /// und vorab berechneten Text-Embeddings, `tools/bioclip`), wird zusammen mit
 /// dem Modell heruntergeladen
+/// Stufe 1 (Standard, wie bisher, ~10.000 Arten)
 pub const BIOCLIP_TAXA_FILE: &str = "bioclip2-tierarten.bin";
+/// Stufe 2 (Erweitert, auf Anfrage von GitHub geladen)
+pub const BIOCLIP_TAXA_FILE_T2: &str = "bioclip2-tierarten-stufe2.bin";
+/// Stufe 3 (Vollständig, auf Anfrage von GitHub geladen)
+pub const BIOCLIP_TAXA_FILE_T3: &str = "bioclip2-tierarten-stufe3.bin";
+
+/// Dateiname der BioCLIP-Tierarten-Liste für die gewählte Stufe (1–3).
+pub fn taxa_file_for_tier(tier: u8) -> &'static str {
+    match tier {
+        2 => BIOCLIP_TAXA_FILE_T2,
+        3 => BIOCLIP_TAXA_FILE_T3,
+        _ => BIOCLIP_TAXA_FILE,
+    }
+}
 
 /// Ein Eintrag der Tierarten-Liste (Klasse, Gruppe oder Art)
 struct BioNode {

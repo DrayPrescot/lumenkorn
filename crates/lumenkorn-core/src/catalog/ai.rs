@@ -50,18 +50,18 @@ impl Catalog {
     /// hinzugekommene Tierarten für schon analysierte Fotos).
     pub fn add_ai_tags(&mut self, items: &[(i64, Vec<(String, f64)>)]) -> Result<()> {
         self.with_tx(|tx| {
+            let mut ins_tag = tx.prepare_cached(
+                "INSERT INTO tags (name) VALUES (?1) ON CONFLICT (name) DO NOTHING",
+            )?;
+            let mut ins_rel = tx.prepare_cached(
+                "INSERT INTO image_tags (image_id, tag_id, source, confidence)
+                 SELECT ?1, id, 'ai', ?3 FROM tags WHERE name = ?2
+                 ON CONFLICT (image_id, tag_id) DO NOTHING",
+            )?;
             for (image_id, tags) in items {
                 for (name, confidence) in tags {
-                    tx.execute(
-                        "INSERT INTO tags (name) VALUES (?1) ON CONFLICT (name) DO NOTHING",
-                        [name],
-                    )?;
-                    tx.execute(
-                        "INSERT INTO image_tags (image_id, tag_id, source, confidence)
-                         SELECT ?1, id, 'ai', ?3 FROM tags WHERE name = ?2
-                         ON CONFLICT (image_id, tag_id) DO NOTHING",
-                        params![image_id, name, confidence],
-                    )?;
+                    ins_tag.execute([name])?;
+                    ins_rel.execute(params![image_id, name, confidence])?;
                 }
             }
             Ok(())
@@ -142,17 +142,17 @@ impl Catalog {
                 "DELETE FROM image_tags WHERE image_id = ?1 AND source = 'ai'",
                 [image_id],
             )?;
+            let mut ins_tag = tx.prepare_cached(
+                "INSERT INTO tags (name) VALUES (?1) ON CONFLICT (name) DO NOTHING",
+            )?;
+            let mut ins_rel = tx.prepare_cached(
+                "INSERT INTO image_tags (image_id, tag_id, source, confidence)
+                 SELECT ?1, id, 'ai', ?3 FROM tags WHERE name = ?2
+                 ON CONFLICT (image_id, tag_id) DO NOTHING",
+            )?;
             for (name, confidence) in tags {
-                tx.execute(
-                    "INSERT INTO tags (name) VALUES (?1) ON CONFLICT (name) DO NOTHING",
-                    [name],
-                )?;
-                tx.execute(
-                    "INSERT INTO image_tags (image_id, tag_id, source, confidence)
-                     SELECT ?1, id, 'ai', ?3 FROM tags WHERE name = ?2
-                     ON CONFLICT (image_id, tag_id) DO NOTHING",
-                    params![image_id, name, confidence],
-                )?;
+                ins_tag.execute([name])?;
+                ins_rel.execute(params![image_id, name, confidence])?;
             }
             tx.execute("UPDATE images SET ai_state = 1 WHERE id = ?1", [image_id])?;
             Ok(())

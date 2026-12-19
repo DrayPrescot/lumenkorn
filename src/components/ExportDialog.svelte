@@ -4,6 +4,7 @@
   import { prefs } from "../lib/prefs.svelte";
   import { dev } from "../lib/develop.svelte";
   import { lib } from "../lib/store.svelte";
+  import { keymap } from "../lib/keymap.svelte";
   import { originals } from "../lib/originals.svelte";
   import PathDialog from "./PathDialog.svelte";
   import { t } from "../lib/i18n";
@@ -37,7 +38,7 @@
   // Solange der Dialog offen ist, erreichen Tasten die Ansichten dahinter nicht
   // (sonst dreht [ das Bild, wechselt → das Foto, macht Strg+Z rückgängig …)
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === "F11") return; // Vollbild bleibt auch bei offenem Dialog erreichbar
+    if (keymap.is(e, "fullscreen")) return; // Vollbild bleibt auch bei offenem Dialog erreichbar
     if (pathDialog) return;
     e.stopPropagation();
     if (e.key === "Escape") onclose();
@@ -132,7 +133,7 @@
 
 <div class="backdrop" role="presentation" onclick={onclose}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-  <div class="dialog" role="dialog" aria-modal="true" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+  <div class="dialog" role="dialog" aria-modal="true" aria-label={bake ? t("Bearbeitung ins Original übernehmen") : t("Fotos exportieren")} tabindex="-1" onclick={(e) => e.stopPropagation()}>
     <form
       bind:this={form}
       style="display: contents"
@@ -291,6 +292,8 @@
   }
   .dialog {
     width: min(480px, 100%);
+    max-height: calc(100vh - 32px);
+    overflow: auto;
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: var(--radius-m);

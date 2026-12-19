@@ -112,18 +112,20 @@
     <span class="mode" role="radiogroup" aria-label={t("Darstellung des Histogramms")}>
       <button
         role="radio"
-        tabindex="-1"
+        tabindex={parade ? -1 : 0}
         aria-checked={!parade}
         class:on={!parade}
         title={t("Die drei Farbkanäle übereinander: wie viele Bildpunkte jede Helligkeit hat")}
+        onkeydown={(e) => { if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); setMode("parade"); (e.currentTarget.nextElementSibling as HTMLElement | null)?.focus(); } }}
         onclick={() => setMode("histogram")}>{t("Histogramm")}</button
       >
       <button
         role="radio"
-        tabindex="-1"
+        tabindex={parade ? 0 : -1}
         aria-checked={parade}
         class:on={parade}
         title={t("RGB-Parade: Rot, Grün und Blau nebeneinander. Waagerecht wie im Bild, senkrecht die Helligkeit – so zeigt sich, wo ein Farbstich sitzt.")}
+        onkeydown={(e) => { if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); setMode("histogram"); (e.currentTarget.previousElementSibling as HTMLElement | null)?.focus(); } }}
         onclick={() => setMode("parade")}>{t("Parade")}</button
       >
     </span>

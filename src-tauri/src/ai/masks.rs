@@ -73,15 +73,31 @@ pub(super) fn masks_needed(state: &AppState) -> Result<(), Error> {
 
 pub(super) fn subject_model(state: &AppState) -> Result<Arc<SubjectModel>, Error> {
     masks_needed(state)?;
-    lazy_model(
-        state,
-        &state.ai.subject,
-        tr_s("IS-Net (Motiv)", "IS-Net (subject)"),
-        || {
-            SubjectModel::load(&models::masks_dir(&state.data_dir).join("subject.onnx"))
+    let use_pro = state.ai.settings.locked().quality == AiQuality::Pro
+        && models::status(&state.data_dir).masks_pro_ready;
+    if use_pro {
+        lazy_model(
+            state,
+            &state.ai.subject,
+            tr_s("BiRefNet Lite (Motiv, Pro)", "BiRefNet Lite (subject, Pro)"),
+            || {
+                SubjectModel::load_birefnet(
+                    &models::masks_dir(&state.data_dir).join(models::BIREFNET_MODEL),
+                )
                 .map_err(err)
-        },
-    )
+            },
+        )
+    } else {
+        lazy_model(
+            state,
+            &state.ai.subject,
+            tr_s("IS-Net (Motiv)", "IS-Net (subject)"),
+            || {
+                SubjectModel::load(&models::masks_dir(&state.data_dir).join("subject.onnx"))
+                    .map_err(err)
+            },
+        )
+    }
 }
 
 /// Segment Anything 2.1 hat einen eigenen Status (siehe `models::Status::sam_ready`)

@@ -108,25 +108,25 @@ impl Catalog {
     ) -> Result<()> {
         let p = params.sanitized();
         if p.is_default() {
-            tx.execute(
-                "DELETE FROM edits WHERE image_id = ?1 AND is_current = 1",
-                [id],
-            )?;
+            let mut del =
+                tx.prepare_cached("DELETE FROM edits WHERE image_id = ?1 AND is_current = 1")?;
+            del.execute([id])?;
         } else {
             let json = serde_json::to_string(&p)?;
-            let n = tx.execute(
+            let mut upd = tx.prepare_cached(
                 "UPDATE edits SET params = ?2, updated_at = ?3 WHERE image_id = ?1 AND is_current = 1",
-                params![id, json, t],
             )?;
+            let n = upd.execute(params![id, json, t])?;
             if n == 0 {
-                tx.execute(
+                let mut ins = tx.prepare_cached(
                     "INSERT INTO edits (image_id, name, params, is_current, created_at, updated_at)
                      VALUES (?1, 'Aktuell', ?2, 1, ?3, ?3)",
-                    params![id, json, t],
                 )?;
+                ins.execute(params![id, json, t])?;
             }
         }
-        tx.execute("UPDATE images SET thumb_state = 0 WHERE id = ?1", [id])?;
+        let mut mark = tx.prepare_cached("UPDATE images SET thumb_state = 0 WHERE id = ?1")?;
+        mark.execute([id])?;
         Ok(())
     }
 
@@ -139,10 +139,33 @@ impl Catalog {
         source: &DevelopParams,
         groups: lumenkorn_develop::TransferGroups,
     ) -> Result<()> {
+        // Alle aktuellen Bearbeitungen in einer Abfrage statt N Einzelabfragen
+        let ids_json = serde_json::to_string(image_ids)?;
+        let mut existing: std::collections::HashMap<i64, DevelopParams> =
+            std::collections::HashMap::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT image_id, params FROM edits
+                 WHERE is_current = 1 AND image_id IN (SELECT value FROM json_each(?1))",
+            )?;
+            let rows = stmt.query_map([&ids_json], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (id, json) = row?;
+                let p = serde_json::from_str::<DevelopParams>(&json)
+                    .unwrap_or_default()
+                    .sanitized();
+                existing.insert(id, p);
+            }
+        }
         let merged: Vec<(i64, DevelopParams)> = image_ids
             .iter()
-            .map(|id| Ok((*id, self.develop_params(*id)?.transfer_from(source, groups))))
-            .collect::<Result<_>>()?;
+            .map(|id| {
+                let cur = existing.remove(id).unwrap_or_default();
+                (*id, cur.transfer_from(source, groups))
+            })
+            .collect();
         let t = now();
         self.with_tx(|tx| {
             for (id, params) in &merged {

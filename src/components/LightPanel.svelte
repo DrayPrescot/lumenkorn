@@ -199,18 +199,20 @@
           <span class="mode" role="radiogroup" aria-label={t("Farbe der Lampe")}>
             <button
               role="radio"
-              tabindex="-1"
+              tabindex={active.useRgb ? -1 : 0}
               aria-checked={!active.useRgb}
               class:on={!active.useRgb}
               title={t("Farbtemperatur in Kelvin: warm wie Glühlampen oder kühl wie Schatten im Freien")}
+              onkeydown={(e) => { if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); setRgbMode(i, true); (e.currentTarget.nextElementSibling as HTMLElement | null)?.focus(); } }}
               onclick={() => setRgbMode(i, false)}>{t("Temperatur")}</button
             >
             <button
               role="radio"
-              tabindex="-1"
+              tabindex={active.useRgb ? 0 : -1}
               aria-checked={!!active.useRgb}
               class:on={!!active.useRgb}
               title={t("Beliebige Farbe aus Rot, Grün und Blau. Sie wirkt wie eine Farbfolie: Kräftige Farben geben weniger Licht als Weiß.")}
+              onkeydown={(e) => { if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); setRgbMode(i, false); (e.currentTarget.previousElementSibling as HTMLElement | null)?.focus(); } }}
               onclick={() => setRgbMode(i, true)}>{t("RGB")}</button
             >
           </span>

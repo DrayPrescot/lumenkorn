@@ -110,6 +110,7 @@ export default {
   "Export von {n} Fotos gestartet": "Export of {n} photos started",
   "{n} Foto exportieren": "Export {n} photo",
   "{n} Fotos exportieren": "Export {n} photos",
+  "Fotos exportieren": "Export photos",
   "Format": "Format",
   "TIFF, 16 Bit": "TIFF, 16-bit",
   "Qualität": "Quality",

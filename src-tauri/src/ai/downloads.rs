@@ -119,7 +119,14 @@ pub(super) fn download_one(
     });
     *state.ai.load_error.locked() = None;
     let error = match (res, component) {
-        (Ok(()), Component::Clip) => ensure_loaded(state).err().map(|e| e.to_string()),
+        (Ok(()), Component::Clip | Component::ClipPro) => {
+            if component == Component::ClipPro {
+                *state.ai.loaded.locked() = None;
+                *state.ai.animals.locked() = None;
+                forget_in_index(state, None);
+            }
+            ensure_loaded(state).err().map(|e| e.to_string())
+        }
         (Ok(()), Component::Faces) => {
             let e = ensure_runtime(state).err().map(|e| e.to_string());
             if e.is_none() {
@@ -130,13 +137,31 @@ pub(super) fn download_one(
         (
             Ok(()),
             Component::Masks
+            | Component::MasksPro
             | Component::Denoise
             | Component::Repair
             | Component::Upscale
             | Component::Relight,
-        ) => ensure_runtime(state).err().map(|e| e.to_string()),
+        ) => {
+            if component == Component::MasksPro {
+                *state.ai.subject.locked() = None;
+            }
+            ensure_runtime(state).err().map(|e| e.to_string())
+        }
+        (Ok(()), Component::FacesPro) => {
+            crate::people::release_models(state);
+            state.people.invalidate();
+            let e = ensure_runtime(state).err().map(|e| e.to_string());
+            if e.is_none() {
+                state.worker.submit(Job::Faces);
+            }
+            e
+        }
         // Tierarten: schon analysierte Fotos im Hintergrund nachbestimmen
-        (Ok(()), Component::Animals) => {
+        (Ok(()), Component::Animals | Component::AnimalsTier2 | Component::AnimalsTier3) => {
+            if component != Component::Animals {
+                *state.ai.bioclip.locked() = None;
+            }
             let e = ensure_runtime(state).err().map(|e| e.to_string());
             if e.is_none() {
                 state.worker.submit(Job::Ai);

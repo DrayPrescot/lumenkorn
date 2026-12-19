@@ -41,7 +41,7 @@ pub fn write(img: &ImageF32, path: &Path, scene_linear: bool) -> Result<()> {
             let p = data[pos.1 * w + pos.0];
             let h = |v: f32| {
                 f16::from_f32(if v.is_finite() {
-                    v.clamp(0.0, 65000.0)
+                    v.clamp(-65000.0, 65000.0)
                 } else {
                     0.0
                 })
@@ -49,10 +49,17 @@ pub fn write(img: &ImageF32, path: &Path, scene_linear: bool) -> Result<()> {
             (h(p[0]), h(p[1]), h(p[2]))
         }),
     );
+    let mut image = Image::from_layer(layer);
+    image.attributes.chromaticities = Some(exr::meta::attribute::Chromaticities {
+        red: Vec2(0.6400, 0.3300),
+        green: Vec2(0.3000, 0.6000),
+        blue: Vec2(0.1500, 0.0600),
+        white: Vec2(0.3127, 0.3290),
+    });
     // Atomar (eindeutiger Temp-Name): zwei gleichzeitige Schreibvorgänge zur
     // selben Datei (Doppelklick, zwei Fenster) dürfen sich nicht überschreiben.
     crate::fsutil::write_atomic_with(path, |tmp| {
-        Image::from_layer(layer)
+        image
             .write()
             .to_file(tmp)
             .map_err(|e| std::io::Error::other(e.to_string()))
@@ -122,8 +129,7 @@ pub fn read(path: &Path) -> Result<(ImageF32, bool)> {
                 return;
             }
             let w = img.width;
-            img.data[pos.1 * w + pos.0] =
-                [r, g, b].map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
+            img.data[pos.1 * w + pos.0] = [r, g, b].map(|v| if v.is_finite() { v } else { 0.0 });
         },
     )
     .map_err(|e| Error::Params(crate::tr!("EXR lesen: {e}", "Reading EXR: {e}")))?;

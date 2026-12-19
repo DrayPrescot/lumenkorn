@@ -37,21 +37,28 @@ pub fn guided(guide: &ImageF32, fields: &mut [Vec<f32>], r: usize, eps: f32) {
     let (w, h) = (guide.width, guide.height);
     let n = w * h;
     let ch: Vec<Vec<f32>> = (0..3)
-        .map(|c| guide.data.iter().map(|p| p[c]).collect())
+        .map(|c| guide.data.par_iter().map(|p| p[c]).collect())
         .collect();
     let mean: Vec<Vec<f32>> = ch.iter().map(|c| box_mean(c, w, h, r)).collect();
-    let prod = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).collect::<Vec<f32>>();
+    let mut tmp = vec![0f32; n];
+    let fill_prod = |out: &mut [f32], a: &[f32], b: &[f32]| {
+        out.par_iter_mut()
+            .zip(a.par_iter().zip(b.par_iter()))
+            .for_each(|(o, (&x, &y))| *o = x * y);
+    };
     let mut var = Vec::with_capacity(6);
     for (i, j) in [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)] {
-        let m = box_mean(&prod(&ch[i], &ch[j]), w, h, r);
-        var.push(
-            (0..n)
-                .map(|k| m[k] - mean[i][k] * mean[j][k] + if i == j { eps } else { 0.0 })
-                .collect::<Vec<f32>>(),
-        );
+        fill_prod(&mut tmp, &ch[i], &ch[j]);
+        let mut m = box_mean(&tmp, w, h, r);
+        let bias = if i == j { eps } else { 0.0 };
+        m.par_iter_mut()
+            .zip(mean[i].par_iter().zip(mean[j].par_iter()))
+            .for_each(|(v, (&mi, &mj))| *v = *v - mi * mj + bias);
+        var.push(m);
     }
     // Inverse der 3×3-Kovarianz je Pixel (symmetrisch: 6 Werte)
     let inv: Vec<[f32; 6]> = (0..n)
+        .into_par_iter()
         .map(|k| {
             let (a, b, c, d, e, f) = (
                 var[0][k], var[1][k], var[2][k], var[3][k], var[4][k], var[5][k],
@@ -66,34 +73,45 @@ pub fn guided(guide: &ImageF32, fields: &mut [Vec<f32>], r: usize, eps: f32) {
             [i00, i01, i02, i11, i12, i22].map(|v| v / det)
         })
         .collect();
+    let mut a = [vec![0f32; n], vec![0f32; n], vec![0f32; n]];
+    let mut b = vec![0f32; n];
     for p in fields.iter_mut() {
         let mp = box_mean(p, w, h, r);
-        let cov: Vec<Vec<f32>> = (0..3)
-            .map(|c| {
-                let m = box_mean(&prod(&ch[c], p), w, h, r);
-                (0..n).map(|k| m[k] - mean[c][k] * mp[k]).collect()
-            })
-            .collect();
-        let mut a = vec![vec![0f32; n]; 3];
-        let mut b = vec![0f32; n];
-        for k in 0..n {
-            let m = inv[k];
-            let cv = [cov[0][k], cov[1][k], cov[2][k]];
-            let av = [
-                m[0] * cv[0] + m[1] * cv[1] + m[2] * cv[2],
-                m[1] * cv[0] + m[3] * cv[1] + m[4] * cv[2],
-                m[2] * cv[0] + m[4] * cv[1] + m[5] * cv[2],
-            ];
-            for c in 0..3 {
-                a[c][k] = av[c];
-            }
-            b[k] = mp[k] - av[0] * mean[0][k] - av[1] * mean[1][k] - av[2] * mean[2][k];
+        let mut cov = Vec::with_capacity(3);
+        for c in 0..3 {
+            fill_prod(&mut tmp, &ch[c], p);
+            let mut m = box_mean(&tmp, w, h, r);
+            m.par_iter_mut()
+                .zip(mean[c].par_iter().zip(mp.par_iter()))
+                .for_each(|(v, (&mc, &mk))| *v -= mc * mk);
+            cov.push(m);
         }
+        let (a0, a12) = a.split_at_mut(1);
+        let (a1, a2) = a12.split_at_mut(1);
+        a0[0]
+            .par_iter_mut()
+            .zip(a1[0].par_iter_mut())
+            .zip(a2[0].par_iter_mut())
+            .zip(b.par_iter_mut())
+            .enumerate()
+            .for_each(|(k, (((o0, o1), o2), ob))| {
+                let m = inv[k];
+                let cv = [cov[0][k], cov[1][k], cov[2][k]];
+                let av = [
+                    m[0] * cv[0] + m[1] * cv[1] + m[2] * cv[2],
+                    m[1] * cv[0] + m[3] * cv[1] + m[4] * cv[2],
+                    m[2] * cv[0] + m[4] * cv[1] + m[5] * cv[2],
+                ];
+                *o0 = av[0];
+                *o1 = av[1];
+                *o2 = av[2];
+                *ob = mp[k] - av[0] * mean[0][k] - av[1] * mean[1][k] - av[2] * mean[2][k];
+            });
         let ma: Vec<Vec<f32>> = a.iter().map(|x| box_mean(x, w, h, r)).collect();
         let mb = box_mean(&b, w, h, r);
-        for k in 0..n {
-            p[k] = ma[0][k] * ch[0][k] + ma[1][k] * ch[1][k] + ma[2][k] * ch[2][k] + mb[k];
-        }
+        p.par_iter_mut().enumerate().for_each(|(k, out)| {
+            *out = ma[0][k] * ch[0][k] + ma[1][k] * ch[1][k] + ma[2][k] * ch[2][k] + mb[k];
+        });
     }
 }
 

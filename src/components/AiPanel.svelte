@@ -179,8 +179,12 @@
         <button
           class="btn"
           onclick={async () => {
-            await api.aiDismissNotice();
-            await lib.refreshAi();
+            try {
+              await api.aiDismissNotice();
+              await lib.refreshAi();
+            } catch (e) {
+              lib.notify(String(e), "error");
+            }
           }}>{t("Verstanden")}</button
         >
       </div>
@@ -211,7 +215,7 @@
         </div>
         <progress max="100" value={pct ?? undefined}></progress>
         <div class="actions">
-          <button class="btn quiet" onclick={() => api.aiCancelDownload()}>{t("Abbrechen")}</button>
+          <button class="btn quiet" onclick={() => api.aiCancelDownload().catch((e) => lib.notify(String(e), "error"))}>{t("Abbrechen")}</button>
           {#if lib.aiDownload.queued.length}
             <span class="muted small">{t("Danach noch {n} weitere", { n: lib.aiDownload.queued.length })}</span>
           {/if}
@@ -222,6 +226,55 @@
     {#if missing.length > 1 && missingIdle.length}
       <div class="actions">
         <button class="btn" onclick={downloadAll}>{t("Alle KI-Komponenten herunterladen")}</button>
+      </div>
+    {/if}
+
+    {#if s}
+      <div class="sep"></div>
+      <h4>{t("Modellqualität")}</h4>
+      <div class="box">
+        <label class="check">
+          <input
+            type="radio"
+            name="ai-quality"
+            value="standard"
+            checked={(s.settings.quality ?? "standard") === "standard"}
+            onchange={() => void lib.setAiSettings({ quality: "standard" })}
+          />
+          {t("Standard (CLIP, IS-Net, SFace) – schnell und sparsam")}
+        </label>
+        <label class="check">
+          <input
+            type="radio"
+            name="ai-quality"
+            value="pro"
+            checked={s.settings.quality === "pro"}
+            onchange={() => void lib.setAiSettings({ quality: "pro" })}
+          />
+          {t("Pro (SigLIP 2, BiRefNet Lite, AuraFace-v1) – bessere Suche auf Deutsch, schärfere Kanten & genauere Gesichter")}
+        </label>
+        <p class="muted small">
+          {t("SigLIP 2 (Apache 2.0, 768-dim) verbessert die deutschsprachige Verschlagwortung & Suche deutlich. BiRefNet Lite (MIT) liefert feinere Motivkanten bei Haaren/Fell. AuraFace-v1 (Apache 2.0) nutzt 512-dim-Embeddings.")}
+        </p>
+        {#if !s.clipProReady || !s.masksProReady || !s.facesProReady}
+          <div class="actions">
+            {#if !s.clipProReady}
+              <button class="btn small" disabled={lib.aiPending("clipPro")} onclick={() => download("clipPro")}>
+                {dlLabel("clipPro", t("SigLIP 2 laden ({size})", { size: mb(s.clipProDownloadSize) }))}
+              </button>
+            {/if}
+            {#if !s.masksProReady}
+              <button class="btn small" disabled={lib.aiPending("masksPro")} onclick={() => download("masksPro")}>
+                {dlLabel("masksPro", t("BiRefNet Lite laden ({size})", { size: mb(s.masksProDownloadSize) }))}
+              </button>
+            {/if}
+            {#if !s.facesProReady}
+              <button class="btn small" disabled={lib.aiPending("facesPro")} onclick={() => download("facesPro").then(() => lib.refreshPeople())}>
+                {dlLabel("facesPro", t("AuraFace-v1 laden ({size})", { size: mb(s.facesProDownloadSize) }))}
+              </button>
+            {/if}
+          </div>
+        {/if}
       </div>
     {/if}
 
@@ -266,6 +319,53 @@
       <h4>{t("Tiererkennung")}</h4>
       {#if s.animalsReady}
         <p class="muted">{t("Installiert: Fotos mit Tieren bekommen die Art als Schlagwort (z. B. Vogel → Meise → Blaumeise). Schon analysierte Fotos werden im Hintergrund nachbestimmt.")}</p>
+        <div class="box">
+          <strong>{t("BioCLIP-Wörterbuch")}</strong>
+          <label class="check">
+            <input
+              type="radio"
+              name="bioclip-tier"
+              value={1}
+              checked={(s.settings.bioclipTier ?? 1) === 1}
+              onchange={() => void lib.setAiSettings({ bioclipTier: 1 })}
+            />
+            {t("Stufe 1: Standard (wie bisher)")}
+          </label>
+          <label class="check">
+            <input
+              type="radio"
+              name="bioclip-tier"
+              value={2}
+              checked={s.settings.bioclipTier === 2}
+              onchange={() => void lib.setAiSettings({ bioclipTier: 2 })}
+            />
+            {t("Stufe 2: Erweitert (mehr Arten weltweit)")}
+          </label>
+          <label class="check">
+            <input
+              type="radio"
+              name="bioclip-tier"
+              value={3}
+              checked={s.settings.bioclipTier === 3}
+              onchange={() => void lib.setAiSettings({ bioclipTier: 3 })}
+            />
+            {t("Stufe 3: Vollständig (maximale Artenliste)")}
+          </label>
+          {#if !s.animalsTier2Ready || !s.animalsTier3Ready}
+            <div class="actions">
+              {#if !s.animalsTier2Ready}
+                <button class="btn small" disabled={lib.aiPending("animalsTier2")} onclick={() => download("animalsTier2")}>
+                  {dlLabel("animalsTier2", t("Stufe 2 von GitHub laden ({size})", { size: mb(s.animalsTier2DownloadSize) }))}
+                </button>
+              {/if}
+              {#if !s.animalsTier3Ready}
+                <button class="btn small" disabled={lib.aiPending("animalsTier3")} onclick={() => download("animalsTier3")}>
+                  {dlLabel("animalsTier3", t("Stufe 3 von GitHub laden ({size})", { size: mb(s.animalsTier3DownloadSize) }))}
+                </button>
+              {/if}
+            </div>
+          {/if}
+        </div>
         {#if s.animalsProgress}
           <dl>
             <dt>{t("Analysiert")}</dt>

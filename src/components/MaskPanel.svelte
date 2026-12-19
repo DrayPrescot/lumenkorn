@@ -230,7 +230,7 @@
 </section>
 
 {#snippet kindMenu()}
-  <div class="menu" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+  <div class="menu" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); menu = null; } }}>
     {#each kinds as k (k.kind)}
       {@const disabled = k.ai && !(k.kind === "object" ? samReady : aiReady)}
       <button role="menuitem" {disabled} onclick={() => pick(k.kind)} title={disabled ? (lib.aiOn ? t("Benötigt die KI-Masken (unten links unter „KI“)") : t("Die KI ist in den Einstellungen ausgeschaltet")) : k.hint}>

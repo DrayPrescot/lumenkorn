@@ -13,7 +13,9 @@
 
 use crate::accel::Model;
 use crate::error::{Error, Result};
-use crate::tokenizer::{CONTEXT_LENGTH, ClipTokenizer};
+use crate::tokenizer::{
+    CONTEXT_LENGTH, ClipTokenizer, SIGLIP_CONTEXT_LENGTH, SiglipTokenizer, TextTokenizer,
+};
 use image::DynamicImage;
 use image::imageops::FilterType;
 use lumenkorn_develop::{i18n::tr_s, tr};
@@ -27,10 +29,21 @@ const IMAGE_SIZE: u32 = 224;
 pub(crate) const MEAN: [f32; 3] = [0.481_454_66, 0.457_827_5, 0.408_210_73];
 pub(crate) const STD: [f32; 3] = [0.268_629_54, 0.261_302_6, 0.275_777_1];
 
+pub const SIGLIP2_EMBED_DIM: usize = 768;
+const SIGLIP_MEAN: [f32; 3] = [0.5, 0.5, 0.5];
+const SIGLIP_STD: [f32; 3] = [0.5, 0.5, 0.5];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EncoderKind {
+    Clip,
+    Siglip2,
+}
+
 pub struct Clip {
+    kind: EncoderKind,
     vision: Model,
     text: Model,
-    tokenizer: ClipTokenizer,
+    tokenizer: TextTokenizer,
     vision_in: String,
     vision_out: String,
     text_ids: String,
@@ -39,8 +52,17 @@ pub struct Clip {
 }
 
 impl Clip {
-    /// Lädt das Modell. ONNX Runtime muss vorher mit [`crate::runtime::init`] geladen sein.
+    /// Lädt das Standard-CLIP-Modell. ONNX Runtime muss vorher mit [`crate::runtime::init`] geladen sein.
     pub fn load(dir: &Path) -> Result<Self> {
+        Self::load_with_kind(dir, EncoderKind::Clip)
+    }
+
+    /// Lädt SigLIP 2 (Pro-Stufe, Apache-2.0, nativ mehrsprachig, 768-dim).
+    pub fn load_siglip2(dir: &Path) -> Result<Self> {
+        Self::load_with_kind(dir, EncoderKind::Siglip2)
+    }
+
+    fn load_with_kind(dir: &Path, kind: EncoderKind) -> Result<Self> {
         if !crate::runtime::is_loaded() {
             return Err(Error::RuntimeMissing);
         }
@@ -63,7 +85,8 @@ impl Clip {
         let embeds_out = |s: &Session| {
             s.outputs()
                 .iter()
-                .find(|o| o.name().contains("embeds"))
+                .find(|o| o.name().contains("pooler") || o.name().contains("embeds"))
+                .or_else(|| s.outputs().last())
                 .or_else(|| s.outputs().first())
                 .map(|o| o.name().to_string())
         };
@@ -88,16 +111,28 @@ impl Clip {
             Error::ModelFormat(tr_s("Textmodell ohne Ausgang", "Text model without output").into())
         })?;
 
+        let tokenizer = match kind {
+            EncoderKind::Clip => TextTokenizer::Clip(Box::new(ClipTokenizer::load(dir)?)),
+            EncoderKind::Siglip2 => {
+                TextTokenizer::Siglip(SiglipTokenizer::load(&dir.join("tokenizer.json"))?)
+            }
+        };
+
         Ok(Self {
+            kind,
             vision,
             text,
-            tokenizer: ClipTokenizer::load(dir)?,
+            tokenizer,
             vision_in,
             vision_out,
             text_ids,
             text_mask,
             text_out,
         })
+    }
+
+    pub fn is_siglip2(&self) -> bool {
+        self.kind == EncoderKind::Siglip2
     }
 
     /// Rechnet der Bildteil auf der GPU?
@@ -110,7 +145,10 @@ impl Clip {
         if images.is_empty() {
             return Ok(vec![]);
         }
-        let (shape, data) = pixel_values(images);
+        let (shape, data) = match self.kind {
+            EncoderKind::Clip => pixel_values(images),
+            EncoderKind::Siglip2 => siglip_pixel_values(images),
+        };
         let input = Tensor::from_array((shape, data))?;
         let mut session = self.vision.lock();
         let outputs = session.run(vec![(self.vision_in.as_str(), input.into_dyn())])?;
@@ -123,14 +161,21 @@ impl Clip {
         if texts.is_empty() {
             return Ok(vec![]);
         }
-        let mut ids = Vec::with_capacity(texts.len() * CONTEXT_LENGTH);
-        let mut mask = Vec::with_capacity(texts.len() * CONTEXT_LENGTH);
+        let ctx_len = match self.tokenizer {
+            TextTokenizer::Clip(_) => CONTEXT_LENGTH,
+            TextTokenizer::Siglip(_) => SIGLIP_CONTEXT_LENGTH,
+        };
+        let mut ids = Vec::with_capacity(texts.len() * ctx_len);
+        let mut mask = Vec::with_capacity(texts.len() * ctx_len);
         for t in texts {
-            let (i, m) = self.tokenizer.encode_padded(t);
+            let (i, m) = match &self.tokenizer {
+                TextTokenizer::Clip(tok) => tok.encode_padded(t),
+                TextTokenizer::Siglip(tok) => tok.encode_padded(t),
+            };
             ids.extend(i);
             mask.extend(m);
         }
-        let shape = [texts.len(), CONTEXT_LENGTH];
+        let shape = [texts.len(), ctx_len];
         let mut inputs = vec![(
             self.text_ids.as_str(),
             Tensor::from_array((shape, ids))?.into_dyn(),
@@ -155,6 +200,28 @@ pub fn mean_normalized(rows: &[Vec<f32>]) -> Vec<f32> {
     }
     normalize(&mut mean);
     mean
+}
+
+/// Eingabe im Format von SigLIP 2: 224×224 bilinear, (p/255 − 0,5) / 0,5.
+fn siglip_pixel_values(images: &[DynamicImage]) -> ([usize; 4], Vec<f32>) {
+    let px = (IMAGE_SIZE * IMAGE_SIZE) as usize;
+    let mut data = vec![0f32; images.len() * 3 * px];
+    let scale: [f32; 3] = std::array::from_fn(|c| 1.0 / (255.0 * SIGLIP_STD[c]));
+    let bias: [f32; 3] = std::array::from_fn(|c| -SIGLIP_MEAN[c] / SIGLIP_STD[c]);
+    data.par_chunks_mut(3 * px)
+        .zip(images.par_iter())
+        .for_each(|(out, img)| {
+            let rgb = img
+                .resize_exact(IMAGE_SIZE, IMAGE_SIZE, FilterType::Triangle)
+                .to_rgb8();
+            for (i, p) in rgb.pixels().enumerate() {
+                for c in 0..3 {
+                    out[c * px + i] = p[c] as f32 * scale[c] + bias[c];
+                }
+            }
+        });
+    let shape = [images.len(), 3, IMAGE_SIZE as usize, IMAGE_SIZE as usize];
+    (shape, data)
 }
 
 /// Eingabe im Format von CLIP (und BioCLIP): je Bild 224 × 224, normiert,

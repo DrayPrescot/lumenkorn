@@ -387,7 +387,7 @@ impl Denoiser {
         enc: &[[f32; 3]],
         w: usize,
         h: usize,
-        sigma_of: &dyn Fn(f32) -> f32,
+        sigma_of: &(dyn Fn(f32) -> f32 + Sync),
         step: &dyn Fn(),
         cancel: &AtomicBool,
     ) -> Result<Vec<[f32; 3]>> {
@@ -404,6 +404,7 @@ impl Denoiser {
         };
         let (tile_w, tile_h) = self.tile_dims(w, h);
         let (tw, th) = (tile_w + 2 * MARGIN, tile_h + 2 * MARGIN);
+        let n = tw * th;
         let mut out = vec![[0f32; 3]; w * h];
         for ty in 0..h.div_ceil(tile_h) {
             for tx in 0..w.div_ceil(tile_w) {
@@ -411,28 +412,39 @@ impl Denoiser {
                     return Err(Error::Cancelled);
                 }
                 let (x0, y0) = (tx * tile_w, ty * tile_h);
-                let n = tw * th;
                 let mut image = vec![0f32; 3 * n];
                 let mut sigma = vec![0f32; n];
-                for yy in 0..th {
-                    let sy = reflect(y0 as isize + yy as isize - MARGIN as isize, h);
-                    for xx in 0..tw {
-                        let sx = reflect(x0 as isize + xx as isize - MARGIN as isize, w);
-                        let p = enc[sy * w + sx];
-                        let i = yy * tw + xx;
-                        for c in 0..3 {
-                            image[c * n + i] = p[c];
+                let (r_slice, rest) = image.split_at_mut(n);
+                let (g_slice, b_slice) = rest.split_at_mut(n);
+                r_slice
+                    .par_chunks_mut(tw)
+                    .zip(g_slice.par_chunks_mut(tw))
+                    .zip(b_slice.par_chunks_mut(tw))
+                    .zip(sigma.par_chunks_mut(tw))
+                    .enumerate()
+                    .for_each(|(yy, (((rr, gg), bb), ss))| {
+                        let sy = reflect(y0 as isize + yy as isize - MARGIN as isize, h);
+                        for xx in 0..tw {
+                            let sx = reflect(x0 as isize + xx as isize - MARGIN as isize, w);
+                            let p = enc[sy * w + sx];
+                            rr[xx] = p[0];
+                            gg[xx] = p[1];
+                            bb[xx] = p[2];
+                            ss[xx] = sigma_of(luma(p));
                         }
-                        sigma[i] = sigma_of(luma(p));
-                    }
-                }
+                    });
                 let res = self.run(image, sigma, th, tw)?;
-                for yy in 0..tile_h.min(h - y0) {
-                    for xx in 0..tile_w.min(w - x0) {
-                        let i = (yy + MARGIN) * tw + xx + MARGIN;
-                        out[(y0 + yy) * w + x0 + xx] = [0, 1, 2].map(|c| res[c * n + i]);
-                    }
-                }
+                let copy_h = tile_h.min(h - y0);
+                let copy_w = tile_w.min(w - x0);
+                out[y0 * w..(y0 + copy_h) * w]
+                    .par_chunks_mut(w)
+                    .enumerate()
+                    .for_each(|(yy, line)| {
+                        for xx in 0..copy_w {
+                            let i = (yy + MARGIN) * tw + xx + MARGIN;
+                            line[x0 + xx] = [res[i], res[n + i], res[2 * n + i]];
+                        }
+                    });
                 step();
             }
         }

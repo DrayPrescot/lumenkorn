@@ -1052,6 +1052,8 @@ Nominatim. Der Hinweis „© OpenStreetMap contributors“ steht auf der Karte.
 | Dawn, DirectX Shader Compiler (in der WebGPU-Fassung von ONNX Runtime enthalten) | [Google](https://dawn.googlesource.com/dawn), [Microsoft](https://github.com/microsoft/DirectXShaderCompiler) | mit ONNX Runtime | BSD-3-Clause, NCSA (`dxil.dll`: Microsoft-Lizenz) |
 | CLIP ViT-B/32 | OpenAI, ONNX-Fassung von [Xenova](https://huggingface.co/Xenova/clip-vit-base-patch32) | Hugging Face | MIT |
 | IS-Net / DIS | [Xuebin Qin u. a.](https://github.com/xuebinqin/DIS) | Releases von [rembg](https://github.com/danielgatis/rembg) | Apache-2.0 |
+| BiRefNet Lite *(optionale Pro-Stufe)* | [ZhengPeng7](https://github.com/ZhengPeng7/BiRefNet) | ONNX-Export von onnx-community (Hugging Face) | MIT |
+| SigLIP 2 B/16-224 *(optionale Pro-Stufe)* | [Google](https://huggingface.co/google/siglip2-base-patch16-224) | ONNX-Export von onnx-community (Hugging Face) | Apache-2.0 |
 | Segment Anything 2.1 (Hiera Base+, fp16) | [Meta AI](https://github.com/facebookresearch/sam2) | ONNX-Export von onnx-community (Hugging Face) | Apache-2.0 |
 | skyseg (U²-Net) | [xiongzhu666](https://github.com/xiongzhu666/Sky-Segmentation-and-Post-processing), auf Basis von [U²-Net](https://github.com/xuebinqin/U-2-Net) | [Hugging Face](https://huggingface.co/JianyuanWang/skyseg) | MIT |
 | OWLv2 (base, patch16, ensemble) | [Google Research](https://github.com/google-research/scenic/tree/main/scenic/projects/owl_vit), ONNX-Fassung von [Xenova](https://huggingface.co/Xenova/owlv2-base-patch16-ensemble) | Hugging Face | Apache-2.0 |
@@ -1064,6 +1066,7 @@ Nominatim. Der Hinweis „© OpenStreetMap contributors“ steht auf der Karte.
 | 2xNomosUni Compact | Philip Hofmann ([Phhofm/models](https://github.com/Phhofm/models)), Netz SRVGGNetCompact aus [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (Xintao Wang u. a., BSD-3-Clause); auf deinem Rechner nach ONNX umgewandelt | [Hugging Face](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) | [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/deed.de) |
 | YuNet | Shiqi Yu u. a. | OpenCV Model Zoo | MIT |
 | SFace | Yaoyao Zhong u. a. | OpenCV Model Zoo | Apache-2.0 |
+| AuraFace-v1 *(optionale Pro-Stufe)* | [fal](https://huggingface.co/fal/AuraFace-v1) | Hugging Face | Apache-2.0 |
 
 **Nicht quelloffen, aber nötig:** Unter Windows zeigt Lumenkorn seine Oberfläche mit Microsoft
 WebView2, das zu Windows gehört. Die GPU-Fassung von ONNX Runtime braucht das Microsoft Visual C++
