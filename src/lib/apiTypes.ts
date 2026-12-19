@@ -1076,6 +1076,7 @@ export interface DeleteOriginalsReport {
 
 export type Backend = "cpu" | "webgpu" | "directml";
 export type AccelPreference = "auto" | Backend;
+export type AiQuality = "standard" | "pro";
 export interface AiSettings {
   /** Hauptschalter: aus = keine KI-Modelle, keine Analyse im Hintergrund */
   enabled: boolean;
@@ -1087,6 +1088,10 @@ export interface AiSettings {
   learnStyle: boolean;
   /** Beim Start nicht mehr nach der GPU-Unterstützung für die KI fragen */
   gpuPromptDeclined: boolean;
+  /** Zentrale Modellqualität: Standard (IS-Net, SFace, CLIP) oder Pro (BiRefNet Lite, AuraFace-v1, SigLIP 2) */
+  quality: AiQuality;
+  /** BioCLIP-Wörterbuchstufe (1 = Standard, 2 = Erweitert, 3 = Vollständig) */
+  bioclipTier: number;
 }
 
 /** Allgemeine Einstellungen (einstellungen.json) */
@@ -1194,6 +1199,16 @@ export interface AiStatus {
   /** Oberflächenmodell für die Neubelichtung (MoGe-2) installiert */
   relightReady: boolean;
   relightDownloadSize: number;
+  masksProReady: boolean;
+  masksProDownloadSize: number;
+  facesProReady: boolean;
+  facesProDownloadSize: number;
+  clipProReady: boolean;
+  clipProDownloadSize: number;
+  animalsTier2Ready: boolean;
+  animalsTier2DownloadSize: number;
+  animalsTier3Ready: boolean;
+  animalsTier3DownloadSize: number;
   gpuRuntimes: GpuRuntime[];
   accel: AccelStatus;
   /** Lumenkorn ist beim letzten Start abgestürzt – was wurde abgeschaltet */
@@ -1211,7 +1226,7 @@ export interface AiStatus {
 /** Art eines gespeicherten Dokuments (siehe `lib/docs.ts`) */
 export type DocKind = "album" | "slideshow";
 
-export type AiComponent = "clip" | "masks" | "denoise" | "faces" | "repair" | "animals" | "upscale" | "relight" | "webgpu";
+export type AiComponent = "clip" | "clipPro" | "masks" | "denoise" | "faces" | "repair" | "animals" | "animalsTier2" | "animalsTier3" | "upscale" | "relight" | "masksPro" | "facesPro" | "webgpu";
 
 export interface AiDownloadEvent {
   progress: { item: string; index: number; count: number; done: number; total: number | null } | null;

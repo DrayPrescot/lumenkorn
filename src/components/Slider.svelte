@@ -74,7 +74,10 @@
 
   function typed() {
     if (draft === null) return;
-    const raw = draft.replace(",", ".").replace("+", "").trim();
+    const u = unit.trim();
+    let s = draft.trim();
+    if (u && s.endsWith(u)) s = s.slice(0, -u.length).trim();
+    const raw = s.replace(",", ".").replace("+", "").trim();
     draft = null;
     const v = Number(raw);
     if (raw !== "" && Number.isFinite(v) && clamp(v) !== value) {
@@ -98,12 +101,14 @@
       draft = null;
       el.blur();
     } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-      // Pfeiltasten verstellen in Schritten (mit Umschalt zehnfach)
+      // Pfeiltasten verstellen in Schritten (mit Umschalt zehnfach, mit Alt fein)
       e.preventDefault();
-      const d = (e.key === "ArrowUp" ? 1 : -1) * step * (e.shiftKey ? 10 : 1);
-      oninput(clamp(value + d));
+      const mult = e.shiftKey ? 10 : e.altKey ? 0.1 : 1;
+      const d = (e.key === "ArrowUp" ? 1 : -1) * step * mult;
+      const next = clamp(value + d);
+      oninput(next);
       oncommit();
-      draft = fmt(clamp(value + d));
+      draft = fmt(next);
       el.value = draft;
       el.select();
     }
@@ -115,6 +120,11 @@
   <input
     class="value"
     type="text"
+    role="spinbutton"
+    aria-valuemin={min}
+    aria-valuemax={max}
+    aria-valuenow={value}
+    aria-valuetext={`${fmt(value)}${unit}`}
     inputmode="decimal"
     aria-label={t("{label} (Wert eingeben)", { label })}
     title={t("Wert eingeben – Tab springt zum nächsten Regler, ↑/↓ verstellen")}

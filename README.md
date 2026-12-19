@@ -851,6 +851,8 @@ of Windows, and the GPU build of ONNX Runtime needs the Microsoft Visual C++ Red
 | ONNX Runtime (CPU and WebGPU builds, the AI runtime) | [Microsoft](https://onnxruntime.ai) | official packages on PyPI | MIT |
 | CLIP ViT-B/32 | OpenAI; ONNX conversion by [Xenova](https://huggingface.co/Xenova/clip-vit-base-patch32) | Hugging Face | MIT |
 | IS-Net / DIS | [Xuebin Qin et al.](https://github.com/xuebinqin/DIS) | [rembg](https://github.com/danielgatis/rembg) releases | Apache-2.0 |
+| BiRefNet Lite *(optional Pro tier)* | [ZhengPeng7](https://github.com/ZhengPeng7/BiRefNet) | ONNX export by onnx-community on Hugging Face | MIT |
+| SigLIP 2 B/16-224 *(optional Pro tier)* | [Google](https://huggingface.co/google/siglip2-base-patch16-224) | ONNX export by onnx-community on Hugging Face | Apache-2.0 |
 | Segment Anything 2.1 (Hiera Base+, fp16) | [Meta AI](https://github.com/facebookresearch/sam2) | ONNX export by onnx-community on Hugging Face | Apache-2.0 |
 | skyseg (U²-Net) | [xiongzhu666](https://github.com/xiongzhu666/Sky-Segmentation-and-Post-processing), based on [U²-Net](https://github.com/xuebinqin/U-2-Net) | [Hugging Face](https://huggingface.co/JianyuanWang/skyseg) | MIT |
 | OWLv2 (base, patch16, ensemble) | [Google Research](https://github.com/google-research/scenic/tree/main/scenic/projects/owl_vit); ONNX conversion by [Xenova](https://huggingface.co/Xenova/owlv2-base-patch16-ensemble) | Hugging Face | Apache-2.0 |
@@ -863,6 +865,7 @@ of Windows, and the GPU build of ONNX Runtime needs the Microsoft Visual C++ Red
 | 2xNomosUni Compact | Philip Hofmann ([Phhofm/models](https://github.com/Phhofm/models)); network SRVGGNetCompact from [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (Xintao Wang et al., BSD-3-Clause); converted to ONNX on your machine | [Hugging Face](https://huggingface.co/Phips/2xNomosUni_compact_multijpg_ldl) | [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/) |
 | YuNet | Shiqi Yu et al. | OpenCV Model Zoo | MIT |
 | SFace | Yaoyao Zhong et al. | OpenCV Model Zoo | Apache-2.0 |
+| AuraFace-v1 *(optional Pro tier)* | [fal](https://huggingface.co/fal/AuraFace-v1) | Hugging Face | Apache-2.0 |
 
 Face recognition deliberately does not use the common InsightFace models, because their
 license only allows non-commercial use.

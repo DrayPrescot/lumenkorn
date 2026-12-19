@@ -566,9 +566,9 @@ fn oklab(c: vec3<f32>) -> vec3<f32> {
     let r = max(c.x, 0.0);
     let g = max(c.y, 0.0);
     let b = max(c.z, 0.0);
-    let l = pow(OKLAB_LIN_TO_LMS[0].x * r + OKLAB_LIN_TO_LMS[0].y * g + OKLAB_LIN_TO_LMS[0].z * b, 1.0 / 3.0);
-    let m = pow(OKLAB_LIN_TO_LMS[1].x * r + OKLAB_LIN_TO_LMS[1].y * g + OKLAB_LIN_TO_LMS[1].z * b, 1.0 / 3.0);
-    let s = pow(OKLAB_LIN_TO_LMS[2].x * r + OKLAB_LIN_TO_LMS[2].y * g + OKLAB_LIN_TO_LMS[2].z * b, 1.0 / 3.0);
+    let l = pow(max(OKLAB_LIN_TO_LMS[0].x * r + OKLAB_LIN_TO_LMS[0].y * g + OKLAB_LIN_TO_LMS[0].z * b, 0.0), 1.0 / 3.0);
+    let m = pow(max(OKLAB_LIN_TO_LMS[1].x * r + OKLAB_LIN_TO_LMS[1].y * g + OKLAB_LIN_TO_LMS[1].z * b, 0.0), 1.0 / 3.0);
+    let s = pow(max(OKLAB_LIN_TO_LMS[2].x * r + OKLAB_LIN_TO_LMS[2].y * g + OKLAB_LIN_TO_LMS[2].z * b, 0.0), 1.0 / 3.0);
     return vec3<f32>(
         OKLAB_LMS_TO_LAB[0].x * l + OKLAB_LMS_TO_LAB[0].y * m + OKLAB_LMS_TO_LAB[0].z * s,
         OKLAB_LMS_TO_LAB[1].x * l + OKLAB_LMS_TO_LAB[1].y * m + OKLAB_LMS_TO_LAB[1].z * s,

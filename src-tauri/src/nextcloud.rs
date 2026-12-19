@@ -182,12 +182,20 @@ fn normalize_server(s: &str) -> Result<String, Error> {
         rest = rest.strip_suffix(suffix).unwrap_or(rest);
     }
     let s = format!("{scheme}://{rest}");
-    let host = rest
-        .split(['/', ':'])
-        .next()
-        .filter(|h| !h.is_empty())
-        .ok_or_else(bad)?
-        .to_ascii_lowercase();
+    let host = if let Some(after) = rest.strip_prefix('[') {
+        after
+            .split(']')
+            .next()
+            .filter(|h| !h.is_empty())
+            .ok_or_else(bad)?
+            .to_ascii_lowercase()
+    } else {
+        rest.split(['/', ':'])
+            .next()
+            .filter(|h| !h.is_empty())
+            .ok_or_else(bad)?
+            .to_ascii_lowercase()
+    };
     if rest.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(bad());
     }
@@ -209,10 +217,14 @@ fn is_local(host: &str) -> bool {
     if host == "localhost" || host.ends_with(".local") || host.ends_with(".lan") {
         return true;
     }
-    match host.parse::<std::net::Ipv4Addr>() {
-        Ok(ip) => ip.is_private() || ip.is_loopback(),
-        Err(_) => false,
+    let clean = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = clean.parse::<std::net::Ipv4Addr>() {
+        return ip.is_private() || ip.is_loopback();
     }
+    if let Ok(ip) = clean.parse::<std::net::Ipv6Addr>() {
+        return ip.is_loopback();
+    }
+    false
 }
 
 /// Ein Pfadabschnitt für URLs: alles außer A–Z, a–z, 0–9 und `-._~` kodiert
@@ -1128,7 +1140,12 @@ pub fn nc_upload_project(
     let parts = folder_parts(&options.folder)?;
     if let Some(e) = options.share.as_ref().and_then(|s| s.expire.as_deref())
         && !e.is_empty()
-        && !(e.len() == 10 && e.as_bytes()[4] == b'-' && e.as_bytes()[7] == b'-')
+        && !(e.len() == 10
+            && e.as_bytes()[4] == b'-'
+            && e.as_bytes()[7] == b'-'
+            && e.bytes()
+                .enumerate()
+                .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit()))
     {
         return Err(Error::Invalid(tr!(
             "Ungültiges Datum: {e}",

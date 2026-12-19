@@ -1057,11 +1057,15 @@ impl Gpu {
             })
             .collect();
 
-        // Gradationskurve: Tabelle hochladen, wenn sie sich geändert hat
+        // Gradationskurve: Tabelle hochladen, wenn sie sich geändert hat (Puffer wiederverwenden)
         if let Some(data) = curve
             && st.curve.as_ref().is_none_or(|(k, _)| k != data)
         {
-            let buf = storage(&self.device, "kurve", (data.len() * 4) as u64);
+            let bytes = (data.len() * 4) as u64;
+            let buf = match st.curve.take() {
+                Some((_, b)) if b.size() >= bytes => b,
+                _ => storage(&self.device, "kurve", bytes),
+            };
             self.queue.write_buffer(&buf, 0, bytemuck::cast_slice(data));
             st.curve = Some((data.clone(), buf));
         }
@@ -1082,13 +1086,17 @@ impl Gpu {
                     s.lights.clone()
                 };
                 if st.lights.as_ref().is_none_or(|(k, _)| *k != data) {
-                    let buf = storage(&self.device, "lampen", (data.len() * 4) as u64);
+                    let bytes = (data.len() * 4) as u64;
+                    let buf = match st.lights.take() {
+                        Some((_, b)) if b.size() >= bytes => b,
+                        _ => storage(&self.device, "lampen", bytes),
+                    };
                     self.queue
                         .write_buffer(&buf, 0, bytemuck::cast_slice(&data));
                     st.lights = Some((data, buf));
                 }
                 // Schatten: neu hochladen, sobald sich ein Feld ändert (beim
-                // Ziehen einer Lampe je Bild einige MB)
+                // Ziehen einer Lampe je Bild einige MB; Puffer nach Möglichkeit wiederverwenden)
                 let same = |k: &Vec<Arc<Vec<f32>>>| {
                     k.len() == s.shadows.len()
                         && k.iter().zip(&s.shadows).all(|(a, b)| Arc::ptr_eq(a, b))
@@ -1097,7 +1105,11 @@ impl Gpu {
                     st.shadows = None;
                 } else if st.shadows.as_ref().is_none_or(|(k, _)| !same(k)) {
                     let n: usize = s.shadows.iter().map(|f| f.len()).sum();
-                    let buf = storage(&self.device, "schatten", (n * 4) as u64);
+                    let bytes = (n * 4) as u64;
+                    let buf = match st.shadows.take() {
+                        Some((_, b)) if b.size() >= bytes => b,
+                        _ => storage(&self.device, "schatten", bytes),
+                    };
                     let mut at = 0u64;
                     for f in &s.shadows {
                         self.queue.write_buffer(&buf, at, bytemuck::cast_slice(f));
@@ -1461,20 +1473,48 @@ impl Gpu {
                     });
                     while let Some(Op::Run { p, b, groups, .. }) = cx.ops.get(i) {
                         let bufs = [b.ina, b.inb, b.outa, b.fa, b.fb, b.fc, b.fo, b.packed];
-                        let mut entries = vec![wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                                buffer: ubuf,
-                                offset: 0,
-                                size: std::num::NonZeroU64::new(std::mem::size_of::<U>() as u64),
-                            }),
-                        }];
-                        for (k, buf) in bufs.iter().enumerate() {
-                            entries.push(wgpu::BindGroupEntry {
-                                binding: k as u32 + 1,
-                                resource: buf.unwrap_or(&self.dummies[k]).as_entire_binding(),
-                            });
-                        }
+                        let entries = [
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                    buffer: ubuf,
+                                    offset: 0,
+                                    size: std::num::NonZeroU64::new(std::mem::size_of::<U>() as u64),
+                                }),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: bufs[0].unwrap_or(&self.dummies[0]).as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: bufs[1].unwrap_or(&self.dummies[1]).as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: bufs[2].unwrap_or(&self.dummies[2]).as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 4,
+                                resource: bufs[3].unwrap_or(&self.dummies[3]).as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 5,
+                                resource: bufs[4].unwrap_or(&self.dummies[4]).as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 6,
+                                resource: bufs[5].unwrap_or(&self.dummies[5]).as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 7,
+                                resource: bufs[6].unwrap_or(&self.dummies[6]).as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 8,
+                                resource: bufs[7].unwrap_or(&self.dummies[7]).as_entire_binding(),
+                            },
+                        ];
                         let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                             label: None,
                             layout: &self.layout,

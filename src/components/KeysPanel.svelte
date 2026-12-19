@@ -98,7 +98,7 @@
             {/if}
           </span>
           {#if message?.id === a.id}
-            <span class="msg">{message.text}</span>
+            <span class="msg" role="alert">{message.text}</span>
           {/if}
         </li>
       {/each}

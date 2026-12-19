@@ -33,16 +33,24 @@ fn mask_size(w: u32, h: u32) -> (u32, u32) {
 
 // --- Motiv ----------------------------------------------------------------
 
-/// Motiv-Erkennung mit IS-Net (DIS, „isnet-general-use“): 1024×1024 RGB rein,
-/// Wahrscheinlichkeitskarte raus.
+/// Motiv-Erkennung: IS-Net (Standard, schnell) oder BiRefNet Lite (Pro, MIT,
+/// deutlich schärfere Kanten bei Haaren/Fell). Beide erwarten 1024×1024 RGB und
+/// liefern eine Wahrscheinlichkeitskarte zurück.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SubjectKind {
+    IsNet,
+    BiRefNet,
+}
+
 pub struct SubjectModel {
     session: Model,
     input: String,
     output: String,
+    kind: SubjectKind,
 }
 
 impl SubjectModel {
-    pub fn load(path: &Path) -> Result<Self> {
+    fn load_kind(path: &Path, kind: SubjectKind) -> Result<Self> {
         let mut session = crate::accel::open_model(path)?;
         let s = session.inspect();
         let input = s
@@ -59,19 +67,42 @@ impl SubjectModel {
             session,
             input,
             output,
+            kind,
         })
+    }
+
+    pub fn load(path: &Path) -> Result<Self> {
+        Self::load_kind(path, SubjectKind::IsNet)
+    }
+
+    pub fn load_birefnet(path: &Path) -> Result<Self> {
+        Self::load_kind(path, SubjectKind::BiRefNet)
     }
 
     pub fn predict(&self, img: &DynamicImage) -> Result<GrayImage> {
         const S: u32 = 1024;
         let rgb = img.resize_exact(S, S, FilterType::Lanczos3).to_rgb8();
-        // Vorverarbeitung wie im Referenzcode: durch das Maximum teilen, −0,5.
-        let max = rgb.as_raw().iter().copied().max().unwrap_or(255).max(1) as f32;
         let n = (S * S) as usize;
         let mut data = vec![0f32; 3 * n];
-        for (i, p) in rgb.pixels().enumerate() {
-            for c in 0..3 {
-                data[c * n + i] = p[c] as f32 / max - 0.5;
+        match self.kind {
+            SubjectKind::IsNet => {
+                // Vorverarbeitung wie im IS-Net-Referenzcode: durch Maximum teilen, −0,5.
+                let max = rgb.as_raw().iter().copied().max().unwrap_or(255).max(1) as f32;
+                for (i, p) in rgb.pixels().enumerate() {
+                    for c in 0..3 {
+                        data[c * n + i] = p[c] as f32 / max - 0.5;
+                    }
+                }
+            }
+            SubjectKind::BiRefNet => {
+                // ImageNet-Normierung für BiRefNet Lite
+                const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
+                const STD: [f32; 3] = [0.229, 0.224, 0.225];
+                for (i, p) in rgb.pixels().enumerate() {
+                    for c in 0..3 {
+                        data[c * n + i] = (p[c] as f32 / 255.0 - MEAN[c]) / STD[c];
+                    }
+                }
             }
         }
         let input = Tensor::from_array(([1usize, 3, S as usize, S as usize], data))?;
@@ -83,13 +114,30 @@ impl SubjectModel {
                 tr_s("unerwartete Ausgabegröße", "unexpected output size").into(),
             ));
         }
-        let (mi, ma) = pred
-            .iter()
-            .fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
-        let range = (ma - mi).max(1e-6);
-        let raw = GrayImage::from_fn(S, S, |x, y| {
-            Luma([(((pred[(y * S + x) as usize] - mi) / range) * 255.0) as u8])
-        });
+        let raw = match self.kind {
+            SubjectKind::IsNet => {
+                let (mi, ma) = pred
+                    .iter()
+                    .fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+                let range = (ma - mi).max(1e-6);
+                GrayImage::from_fn(S, S, |x, y| {
+                    Luma([(((pred[(y * S + x) as usize] - mi) / range) * 255.0) as u8])
+                })
+            }
+            SubjectKind::BiRefNet => {
+                // Logits über Sigmoid abbilden, falls Werte außerhalb [0, 1] liegen
+                let needs_sigmoid = pred.iter().any(|&v| !(0.0..=1.0).contains(&v));
+                GrayImage::from_fn(S, S, |x, y| {
+                    let v = pred[(y * S + x) as usize];
+                    let p = if needs_sigmoid {
+                        1.0 / (1.0 + (-v.clamp(-30.0, 30.0)).exp())
+                    } else {
+                        v
+                    };
+                    Luma([(p.clamp(0.0, 1.0) * 255.0) as u8])
+                })
+            }
+        };
         let (w, h) = mask_size(img.width(), img.height());
         Ok(image::imageops::resize(&raw, w, h, FilterType::Triangle))
     }

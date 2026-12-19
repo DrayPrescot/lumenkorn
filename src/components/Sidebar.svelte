@@ -559,7 +559,7 @@
 
 {#if projMenu}
   {@const pm = projMenu}
-  <div class="menu" role="menu" tabindex="-1" style:left="{pm.x}px" style:top="{pm.y}px" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+  <div class="menu" role="menu" tabindex="-1" style:left="{Math.max(8, Math.min(pm.x, window.innerWidth - 240))}px" style:top="{Math.max(8, Math.min(pm.y, window.innerHeight - 160))}px" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
     <div class="menu-title">{pm.project.name}</div>
     <button role="menuitem" title={CULL_HINT} onclick={() => cullProject(pm.project)}>
       <Icon name="reject" size={14} /> {t("Aussortieren …")}

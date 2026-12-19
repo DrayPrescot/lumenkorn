@@ -135,7 +135,7 @@
         {t("Entfernt Störendes – Staubflecken, Leitungen, Passanten – und füllt die Stelle passend aus der Umgebung (LaMa).")}
         {t("Benötigt einmalig etwa {n} MB.", { n: Math.round((lib.ai?.repairDownloadSize ?? 92.6e6) / 1e6) })}
       </p>
-      <button class="btn small" disabled={lib.aiPending("repair")} onclick={() => api.aiDownload("repair").then(() => lib.refreshAi())}>
+      <button class="btn small" disabled={lib.aiPending("repair")} onclick={() => api.aiDownload("repair").then(() => lib.refreshAi()).catch((e) => lib.notify(String(e), "error"))}>
         {lib.aiDownload?.component === "repair" ? t("Wird geladen …") : lib.aiPending("repair") ? t("Wartet …") : t("Herunterladen")}
       </button>
     {/if}
@@ -248,7 +248,7 @@
 </section>
 
 {#snippet kindMenu()}
-  <div class="menu" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+  <div class="menu" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); menu = null; } }}>
     {#each kinds as k (k.kind)}
       {@const disabled = k.ai && !(k.kind === "object" ? samReady : segReady)}
       <button role="menuitem" {disabled} onclick={() => pick(k.kind)} title={disabled ? (lib.aiOn ? t("Benötigt die KI-Masken (unten links unter „KI“)") : t("Die KI ist in den Einstellungen ausgeschaltet")) : k.hint}>

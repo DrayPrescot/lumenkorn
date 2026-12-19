@@ -25,6 +25,9 @@ use std::path::Path;
 pub const DETECTOR_FILE: &str = "yunet.onnx";
 pub const EMBEDDER_FILE: &str = "sface.onnx";
 pub const EMBED_DIM: usize = 128;
+/// Optionale Pro-Stufe: AuraFace-v1 (fal, Apache-2.0, ResNet100, 512-dim Embedding)
+pub const AURA_FILE: &str = "auraface-v1.onnx";
+pub const AURA_EMBED_DIM: usize = 512;
 
 /// Ab dieser Ähnlichkeit gilt ein Gesicht als dieselbe Person (OpenCV: 0,363).
 /// Gedacht für gut ausgeleuchtete Porträts – zu großzügig für kleine Gesichter.
@@ -294,37 +297,90 @@ pub fn align(img: &RgbImage, face: &Face) -> RgbImage {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EmbedderKind {
+    SFace,
+    AuraFace,
+}
+
 pub struct FaceEmbedder {
     session: Model,
+    input: String,
+    output: String,
+    kind: EmbedderKind,
 }
 
 impl FaceEmbedder {
-    pub fn load(path: &Path) -> Result<Self> {
+    fn load_kind(path: &Path, kind: EmbedderKind) -> Result<Self> {
+        let mut session = crate::accel::open_model(path)?;
+        let s = session.inspect();
+        let input = s
+            .inputs()
+            .first()
+            .map(|i| i.name().to_string())
+            .unwrap_or_else(|| "data".to_string());
+        let output = s
+            .outputs()
+            .first()
+            .map(|o| o.name().to_string())
+            .unwrap_or_else(|| "fc1".to_string());
         Ok(Self {
-            session: crate::accel::open_model(path)?,
+            session,
+            input,
+            output,
+            kind,
         })
+    }
+
+    pub fn load(path: &Path) -> Result<Self> {
+        Self::load_kind(path, EmbedderKind::SFace)
+    }
+
+    pub fn load_auraface(path: &Path) -> Result<Self> {
+        Self::load_kind(path, EmbedderKind::AuraFace)
+    }
+
+    pub fn dim(&self) -> usize {
+        match self.kind {
+            EmbedderKind::SFace => EMBED_DIM,
+            EmbedderKind::AuraFace => AURA_EMBED_DIM,
+        }
     }
 
     /// Normierter Merkmalsvektor (Länge 1) eines ausgerichteten Gesichts.
     fn embed_aligned(&self, face112: &RgbImage) -> Result<Vec<f32>> {
         let n = 112 * 112;
-        // RGB, 0…255 (OpenCV: blobFromImage mit swapRB=true auf BGR)
         let mut data = vec![0f32; 3 * n];
-        for (x, y, p) in face112.enumerate_pixels() {
-            let i = y as usize * 112 + x as usize;
-            for c in 0..3 {
-                data[c * n + i] = p[c] as f32;
+        match self.kind {
+            EmbedderKind::SFace => {
+                // RGB, 0…255 (OpenCV: blobFromImage mit swapRB=true auf BGR)
+                for (x, y, p) in face112.enumerate_pixels() {
+                    let i = y as usize * 112 + x as usize;
+                    for c in 0..3 {
+                        data[c * n + i] = p[c] as f32;
+                    }
+                }
+            }
+            EmbedderKind::AuraFace => {
+                // ArcFace/InsightFace-Normierung: (RGB - 127,5) / 128,0
+                for (x, y, p) in face112.enumerate_pixels() {
+                    let i = y as usize * 112 + x as usize;
+                    for c in 0..3 {
+                        data[c * n + i] = (p[c] as f32 - 127.5) / 128.0;
+                    }
+                }
             }
         }
         let input = Tensor::from_array(([1usize, 3, 112, 112], data))?;
         let mut session = self.session.lock();
-        let out = session.run(vec![("data", input.into_dyn())])?;
-        let (_, v) = crate::accel::output_f32(&out, "fc1")?;
+        let out = session.run(vec![(self.input.as_str(), input.into_dyn())])?;
+        let (_, v) = crate::accel::output_f32(&out, &self.output)?;
         let mut e = v.to_vec();
-        if e.len() != EMBED_DIM {
+        let want = self.dim();
+        if e.len() != want {
             return Err(Error::ModelFormat(tr!(
-                "SFace liefert {} statt {EMBED_DIM} Werte",
-                "SFace returns {} instead of {EMBED_DIM} values",
+                "Gesichtsmodell liefert {} statt {want} Werte",
+                "Face model returns {} instead of {want} values",
                 e.len()
             )));
         }

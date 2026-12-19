@@ -103,27 +103,29 @@ fn box_blur_h(data: &mut [f32], w: usize, _h: usize, r: usize) {
 }
 
 fn box_blur_v(data: &mut [f32], w: usize, h: usize, r: usize) {
-    if r == 0 {
+    if r == 0 || w == 0 || h == 0 {
         return;
     }
     let src = data.to_vec();
     let n = (2 * r + 1) as f32;
-    let cols: Vec<Vec<f32>> = (0..w)
-        .into_par_iter()
-        .map(|x| {
-            let at = |i: isize| src[i.clamp(0, h as isize - 1) as usize * w + x];
-            let mut acc: f32 = (-(r as isize)..=r as isize).map(at).sum();
-            let mut col = vec![0.0; h];
-            for (y, c) in col.iter_mut().enumerate() {
-                *c = acc / n;
-                acc += at(y as isize + r as isize + 1) - at(y as isize - r as isize);
-            }
-            col
-        })
-        .collect();
-    for (x, col) in cols.into_iter().enumerate() {
-        for (y, v) in col.into_iter().enumerate() {
-            data[y * w + x] = v;
+    let mut acc = vec![0.0f32; w];
+    for i in -(r as isize)..=(r as isize) {
+        let row = &src[i.clamp(0, h as isize - 1) as usize * w..][..w];
+        for (a, &v) in acc.iter_mut().zip(row) {
+            *a += v;
+        }
+    }
+    for y in 0..h {
+        let out = &mut data[y * w..][..w];
+        for (o, &a) in out.iter_mut().zip(&acc) {
+            *o = a / n;
+        }
+        let add_y = (y as isize + r as isize + 1).clamp(0, h as isize - 1) as usize;
+        let sub_y = (y as isize - r as isize).clamp(0, h as isize - 1) as usize;
+        let add_row = &src[add_y * w..][..w];
+        let sub_row = &src[sub_y * w..][..w];
+        for ((a, &av), &sv) in acc.iter_mut().zip(add_row).zip(sub_row) {
+            *a += av - sv;
         }
     }
 }

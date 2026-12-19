@@ -51,14 +51,22 @@ pub(crate) struct BioAnimals {
 /// BioCLIP 2 für genauere Tierarten, wenn installiert (sonst `None`: dann
 /// bestimmt CLIP die Arten).
 pub(super) fn bioclip_model(state: &AppState) -> Option<Arc<BioAnimals>> {
-    if !models::status(&state.data_dir).animals_ready {
+    let status = models::status(&state.data_dir);
+    if !status.animals_ready {
         return None;
     }
+    let tier = state.ai.settings.locked().bioclip_tier.clamp(1, 3);
+    let taxa_file = if tier >= 3 && status.animals_tier3_ready {
+        lumenkorn_ai::animals::BIOCLIP_TAXA_FILE_T3
+    } else if tier >= 2 && status.animals_tier2_ready {
+        lumenkorn_ai::animals::BIOCLIP_TAXA_FILE_T2
+    } else {
+        lumenkorn_ai::animals::BIOCLIP_TAXA_FILE
+    };
     let dir = models::animals_dir(&state.data_dir);
     lazy_model(state, &state.ai.bioclip, "BioCLIP 2", || {
         Ok(BioAnimals {
-            taxa: BioTaxonomy::load(&dir.join(lumenkorn_ai::animals::BIOCLIP_TAXA_FILE))
-                .map_err(err)?,
+            taxa: BioTaxonomy::load(&dir.join(taxa_file)).map_err(err)?,
             model: Bioclip::load(&dir.join(lumenkorn_ai::animals::BIOCLIP_FILE)).map_err(err)?,
         })
     })
@@ -148,7 +156,7 @@ pub(super) fn animal_progress(state: &AppState) -> Option<Progress> {
     let (done, total) = state
         .catalog
         .locked()
-        .embeddings_progress(MODEL_KEY, after)
+        .embeddings_progress(active_model_key(state), after)
         .ok()?;
     Some(Progress { done, total })
 }
@@ -177,10 +185,11 @@ pub(super) fn animal_backfill(app: &AppHandle, state: &AppState) -> Result<bool,
         }
         g.1
     };
-    let rows = state
-        .catalog
-        .locked()
-        .embeddings_after(MODEL_KEY, after, ANIMAL_BACKFILL_BATCH)?;
+    let rows = state.catalog.locked().embeddings_after(
+        active_model_key(state),
+        after,
+        ANIMAL_BACKFILL_BATCH,
+    )?;
     let Some(&(last_row, _)) = rows.last() else {
         // Fertig: Stand merken
         if let Err(e) = lumenkorn_develop::fsutil::save_json(&path, &target) {
@@ -411,10 +420,12 @@ pub fn run_batch(app: &AppHandle) -> Result<bool, Error> {
             found.extend(a.tag(emb, b.as_deref().zip(bio.as_deref().map(|x| &x.taxa))));
         }
         let tags = merge_tags(found);
-        state
-            .catalog
-            .locked()
-            .save_ai_result(*id, MODEL_KEY, &to_bytes(emb), &tags)?;
+        state.catalog.locked().save_ai_result(
+            *id,
+            active_model_key(&state),
+            &to_bytes(emb),
+            &tags,
+        )?;
         if let Some(idx) = state.ai.index.write_locked().as_mut() {
             idx.upsert(*id, emb);
         }

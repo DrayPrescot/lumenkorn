@@ -10,8 +10,148 @@ use std::path::Path;
 use std::sync::Mutex;
 
 pub const CONTEXT_LENGTH: usize = 77;
+pub const SIGLIP_CONTEXT_LENGTH: usize = 64;
 /// Längere Eingaben werden vor dem Zerlegen gekürzt.
 const MAX_CHARS: usize = 1000;
+
+/// Schlanker BPE-Tokenizer für SigLIP 2 (liest Hugging-Face `tokenizer.json`,
+/// keine C-Abhängigkeiten). Leerzeichen werden wie bei SentencePiece als `▁`
+/// behandelt; jede Eingabe endet mit `<eos>` (1) und wird mit `<pad>` (0)
+/// auf [`SIGLIP_CONTEXT_LENGTH`] aufgefüllt.
+pub struct SiglipTokenizer {
+    vocab: HashMap<String, i64>,
+    ranks: HashMap<(String, String), usize>,
+    eos: i64,
+    pad: i64,
+    unk: i64,
+    cache: Mutex<HashMap<String, Vec<String>>>,
+}
+
+impl SiglipTokenizer {
+    pub fn load(path: &Path) -> Result<Self> {
+        let json = std::fs::read_to_string(path)
+            .map_err(|_| Error::ModelMissing("tokenizer.json".into()))?;
+        Self::from_json(&json)
+    }
+
+    pub fn from_json(json: &str) -> Result<Self> {
+        let root: serde_json::Value = serde_json::from_str(json)?;
+        let model = root
+            .get("model")
+            .ok_or_else(|| Error::Tokenizer(tr_s("model fehlt", "model missing").into()))?;
+        let vocab_obj = model
+            .get("vocab")
+            .and_then(serde_json::Value::as_object)
+            .ok_or_else(|| Error::Tokenizer(tr_s("vocab fehlt", "vocab missing").into()))?;
+        let mut vocab = HashMap::with_capacity(vocab_obj.len());
+        for (k, v) in vocab_obj {
+            if let Some(id) = v.as_i64() {
+                vocab.insert(k.clone(), id);
+            }
+        }
+        let mut ranks = HashMap::new();
+        if let Some(merges) = model.get("merges").and_then(serde_json::Value::as_array) {
+            ranks.reserve(merges.len());
+            for (i, m) in merges.iter().enumerate() {
+                if let Some(s) = m.as_str() {
+                    if let Some((a, b)) = s.split_once(' ') {
+                        ranks.insert((a.to_string(), b.to_string()), i);
+                    }
+                } else if let Some(pair) = m.as_array()
+                    && pair.len() == 2
+                    && let (Some(a), Some(b)) = (pair[0].as_str(), pair[1].as_str())
+                {
+                    ranks.insert((a.to_string(), b.to_string()), i);
+                }
+            }
+        }
+        let pad = vocab.get("<pad>").copied().unwrap_or(0);
+        let eos = vocab.get("<eos>").copied().unwrap_or(1);
+        let unk = vocab.get("<unk>").copied().unwrap_or(3);
+        Ok(Self {
+            vocab,
+            ranks,
+            eos,
+            pad,
+            unk,
+            cache: Mutex::default(),
+        })
+    }
+
+    pub fn encode_padded(&self, text: &str) -> (Vec<i64>, Vec<i64>) {
+        let cleaned: String = text
+            .chars()
+            .take(MAX_CHARS)
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        let mut ids = Vec::with_capacity(SIGLIP_CONTEXT_LENGTH);
+        if !cleaned.is_empty() {
+            // SentencePiece-Format: jedes Wort bekommt `▁` vorangestellt
+            for word in cleaned.split(' ') {
+                if ids.len() >= SIGLIP_CONTEXT_LENGTH - 1 {
+                    break;
+                }
+                let piece = format!("▁{word}");
+                for tok in self.bpe(&piece) {
+                    if ids.len() >= SIGLIP_CONTEXT_LENGTH - 1 {
+                        break;
+                    }
+                    ids.push(self.vocab.get(&tok).copied().unwrap_or(self.unk));
+                }
+            }
+        }
+        ids.push(self.eos);
+        let len = ids.len();
+        ids.resize(SIGLIP_CONTEXT_LENGTH, self.pad);
+        let mut mask = vec![0i64; SIGLIP_CONTEXT_LENGTH];
+        for m in mask.iter_mut().take(len) {
+            *m = 1;
+        }
+        (ids, mask)
+    }
+
+    fn bpe(&self, token: &str) -> Vec<String> {
+        if let Some(hit) = self.cache.locked().get(token) {
+            return hit.clone();
+        }
+        let mut word: Vec<String> = token.chars().map(|c| c.to_string()).collect();
+        if word.len() <= 1 {
+            return word;
+        }
+        loop {
+            let mut best: Option<(usize, usize)> = None;
+            for i in 0..word.len() - 1 {
+                if let Some(&r) = self.ranks.get(&(word[i].clone(), word[i + 1].clone()))
+                    && best.is_none_or(|(_, br)| r < br)
+                {
+                    best = Some((i, r));
+                }
+            }
+            let Some((idx, _)) = best else {
+                break;
+            };
+            let next = word.remove(idx + 1);
+            word[idx].push_str(&next);
+            if word.len() == 1 {
+                break;
+            }
+        }
+        let mut cache = self.cache.locked();
+        if cache.len() > 8192 {
+            cache.clear();
+        }
+        cache.insert(token.to_string(), word.clone());
+        word
+    }
+}
+
+pub enum TextTokenizer {
+    Clip(Box<ClipTokenizer>),
+    Siglip(SiglipTokenizer),
+}
 
 pub struct ClipTokenizer {
     encoder: HashMap<String, i64>,

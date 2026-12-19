@@ -47,18 +47,28 @@ pub(crate) fn release_models(state: &AppState) -> bool {
 
 fn face_models(state: &AppState) -> Result<Arc<(FaceDetector, FaceEmbedder)>, Error> {
     state.usage.touch(crate::memory::Slot::Background);
-    lazy_model(
-        state,
-        &state.people.models,
-        tr_s("YuNet/SFace (Personen)", "YuNet/SFace (people)"),
-        || {
-            let dir = models::faces_dir(&state.data_dir);
-            Ok((
-                FaceDetector::load(&dir.join(faces::DETECTOR_FILE)).map_err(err)?,
-                FaceEmbedder::load(&dir.join(faces::EMBEDDER_FILE)).map_err(err)?,
-            ))
-        },
-    )
+    let use_pro = state.ai.settings.locked().quality == crate::ai::AiQuality::Pro
+        && models::status(&state.data_dir).faces_pro_ready;
+    let label = if use_pro {
+        tr_s(
+            "YuNet/AuraFace-v1 (Personen, Pro)",
+            "YuNet/AuraFace-v1 (people, Pro)",
+        )
+    } else {
+        tr_s("YuNet/SFace (Personen)", "YuNet/SFace (people)")
+    };
+    lazy_model(state, &state.people.models, label, || {
+        let dir = models::faces_dir(&state.data_dir);
+        let embedder = if use_pro {
+            FaceEmbedder::load_auraface(&dir.join(faces::AURA_FILE)).map_err(err)?
+        } else {
+            FaceEmbedder::load(&dir.join(faces::EMBEDDER_FILE)).map_err(err)?
+        };
+        Ok((
+            FaceDetector::load(&dir.join(faces::DETECTOR_FILE)).map_err(err)?,
+            embedder,
+        ))
+    })
 }
 
 #[derive(Serialize, Clone)]

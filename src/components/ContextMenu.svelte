@@ -55,8 +55,8 @@
     const w = el?.offsetWidth ?? 260;
     const h = el?.offsetHeight ?? 220;
     return {
-      left: Math.min(x, window.innerWidth - w - 8),
-      top: Math.min(y, window.innerHeight - h - 8),
+      left: Math.max(8, Math.min(x, window.innerWidth - w - 8)),
+      top: Math.max(8, Math.min(y, window.innerHeight - h - 8)),
     };
   });
 
@@ -70,7 +70,7 @@
   onpointerdown={(e) => { if (!el?.contains(e.target as Node)) onclose(); }}
   onkeydowncapture={(e) => { if (e.key === "Escape") { e.stopPropagation(); onclose(); } }}
   onblur={onclose}
-  onwheel={onclose}
+  onwheel={(e) => { if (!el?.contains(e.target as Node)) onclose(); }}
 />
 
 <div bind:this={el} class="menu" role="menu" style:left="{pos.left}px" style:top="{pos.top}px">
@@ -181,6 +181,8 @@
     position: fixed;
     z-index: 80;
     min-width: 260px;
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
     padding: 4px;
     background: var(--panel);
     border: 1px solid var(--line);

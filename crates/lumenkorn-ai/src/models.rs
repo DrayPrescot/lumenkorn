@@ -35,6 +35,12 @@ use std::time::Duration;
 
 pub const ORT_VERSION: &str = "1.32.0";
 pub const MODEL_ID: &str = "clip-vit-b32";
+/// Kennung und Unterordner für SigLIP 2 (Pro-Stufe, Apache-2.0, nativ mehrsprachig)
+pub const SIGLIP2_MODEL_ID: &str = "siglip2-b16-224";
+const SIGLIP2_HF: &str = "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad";
+/// GitHub-Releases-Basisadresse für die optionalen BioCLIP-Wörterbuch-Stufen 2 & 3
+const BIOCLIP_GITHUB: &str =
+    "https://github.com/DrayPrescot/lumenkorn/releases/download/bioclip-dicts";
 // Alle Hugging-Face- und GitHub-Quellen sind auf eine feste Revision (Commit)
 // gepinnt und tragen die SHA-256-Prüfsumme der Datei: Ein späteres Überschreiben
 // der Quelle ändert nicht stillschweigend, was Lumenkorn lädt.
@@ -93,6 +99,21 @@ pub enum Component {
     Upscale,
     /// Oberfläche für die Neubelichtung (MoGe-2)
     Relight,
+    /// Pro-Motivmodell (BiRefNet Lite, MIT)
+    #[serde(rename = "masksPro")]
+    MasksPro,
+    /// Pro-Gesichtsmodell (AuraFace-v1, Apache 2.0)
+    #[serde(rename = "facesPro")]
+    FacesPro,
+    /// Pro-Such-/Schlagwortmodell (SigLIP 2 B/16-224 q8, Apache 2.0)
+    #[serde(rename = "clipPro")]
+    ClipPro,
+    /// BioCLIP-Wörterbuch Stufe 2 (erweitert, GitHub)
+    #[serde(rename = "animalsTier2")]
+    AnimalsTier2,
+    /// BioCLIP-Wörterbuch Stufe 3 (vollständig, GitHub)
+    #[serde(rename = "animalsTier3")]
+    AnimalsTier3,
 }
 
 impl Component {
@@ -243,6 +264,72 @@ pub fn faces_dir(data_dir: &Path) -> PathBuf {
     ai_dir(data_dir).join("gesichter")
 }
 
+/// Dateiname des optionalen Pro-Motivmodells im Maskenordner (BiRefNet Lite, MIT)
+pub const BIREFNET_MODEL: &str = "birefnet-lite.onnx";
+
+fn default_masks_pro() -> Vec<FileSpec> {
+    vec![FileSpec::pinned(
+        BIREFNET_MODEL,
+        "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx".into(),
+        224_005_088,
+        "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
+    )]
+}
+
+pub fn siglip2_dir(data_dir: &Path) -> PathBuf {
+    ai_dir(data_dir).join(SIGLIP2_MODEL_ID)
+}
+
+fn default_clip_pro() -> Vec<FileSpec> {
+    vec![
+        FileSpec::pinned(
+            "vision.onnx",
+            format!("{SIGLIP2_HF}/onnx/vision_model_quantized.onnx"),
+            94_553_333,
+            "5f2b401c1a4fc095702a5d45348e17ad46c4f87064085365b43c6e8eaa5c0070",
+        ),
+        FileSpec::pinned(
+            "text.onnx",
+            format!("{SIGLIP2_HF}/onnx/text_model_quantized.onnx"),
+            283_438_275,
+            "3a0603d3a00c05a80a6ded4743c16aaac7b1e62cdcc7e362e7ce418659b96400",
+        ),
+        FileSpec::pinned(
+            "tokenizer.json",
+            format!("{SIGLIP2_HF}/tokenizer.json"),
+            34_363_039,
+            "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322",
+        ),
+    ]
+}
+
+fn default_animals_tier2() -> Vec<FileSpec> {
+    vec![FileSpec {
+        name: crate::animals::BIOCLIP_TAXA_FILE_T2.into(),
+        url: format!("{BIOCLIP_GITHUB}/{}", crate::animals::BIOCLIP_TAXA_FILE_T2),
+        size: Some(25_000_000),
+        sha256: None,
+    }]
+}
+
+fn default_animals_tier3() -> Vec<FileSpec> {
+    vec![FileSpec {
+        name: crate::animals::BIOCLIP_TAXA_FILE_T3.into(),
+        url: format!("{BIOCLIP_GITHUB}/{}", crate::animals::BIOCLIP_TAXA_FILE_T3),
+        size: Some(50_000_000),
+        sha256: None,
+    }]
+}
+
+fn default_faces_pro() -> Vec<FileSpec> {
+    vec![FileSpec::pinned(
+        crate::faces::AURA_FILE,
+        "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/glintr100.onnx".into(),
+        260_694_151,
+        "a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60",
+    )]
+}
+
 fn default_faces() -> Vec<FileSpec> {
     vec![
         FileSpec::pinned(
@@ -360,6 +447,16 @@ pub struct Manifest {
     pub upscale: Vec<FileSpec>,
     #[serde(default = "default_relight")]
     pub relight: Vec<FileSpec>,
+    #[serde(default = "default_masks_pro")]
+    pub masks_pro: Vec<FileSpec>,
+    #[serde(default = "default_faces_pro")]
+    pub faces_pro: Vec<FileSpec>,
+    #[serde(default = "default_clip_pro")]
+    pub clip_pro: Vec<FileSpec>,
+    #[serde(default = "default_animals_tier2")]
+    pub animals_tier2: Vec<FileSpec>,
+    #[serde(default = "default_animals_tier3")]
+    pub animals_tier3: Vec<FileSpec>,
 }
 
 fn default_masks() -> Vec<FileSpec> {
@@ -451,6 +548,11 @@ fn component_files(m: &Manifest, c: Component) -> &[FileSpec] {
         Component::Animals => &m.animals,
         Component::Upscale => &m.upscale,
         Component::Relight => &m.relight,
+        Component::MasksPro => &m.masks_pro,
+        Component::FacesPro => &m.faces_pro,
+        Component::ClipPro => &m.clip_pro,
+        Component::AnimalsTier2 => &m.animals_tier2,
+        Component::AnimalsTier3 => &m.animals_tier3,
         Component::Webgpu => &[],
     }
 }
@@ -458,11 +560,14 @@ fn component_files(m: &Manifest, c: Component) -> &[FileSpec] {
 fn component_dir(data_dir: &Path, c: Component) -> PathBuf {
     match c {
         Component::Clip => model_dir(data_dir),
-        Component::Masks => masks_dir(data_dir),
+        Component::ClipPro => siglip2_dir(data_dir),
+        Component::Masks | Component::MasksPro => masks_dir(data_dir),
         Component::Denoise => denoise_dir(data_dir),
-        Component::Faces => faces_dir(data_dir),
+        Component::Faces | Component::FacesPro => faces_dir(data_dir),
         Component::Repair => repair_dir(data_dir),
-        Component::Animals => animals_dir(data_dir),
+        Component::Animals | Component::AnimalsTier2 | Component::AnimalsTier3 => {
+            animals_dir(data_dir)
+        }
         Component::Upscale => upscale_dir(data_dir),
         Component::Relight => relight_dir(data_dir),
         Component::Webgpu => accel::runtime_dir(&ai_dir(data_dir), Backend::Webgpu),
@@ -565,6 +670,11 @@ pub fn default_manifest() -> Manifest {
         animals: default_animals(),
         upscale: default_upscale(),
         relight: default_relight(),
+        masks_pro: default_masks_pro(),
+        faces_pro: default_faces_pro(),
+        clip_pro: default_clip_pro(),
+        animals_tier2: default_animals_tier2(),
+        animals_tier3: default_animals_tier3(),
     }
 }
 
@@ -626,7 +736,19 @@ fn check_url(url: &str, needs_https: bool) -> std::result::Result<(), String> {
 /// dürfen den Modellordner nicht verlassen, Adressen müssen http(s) sein.
 fn validate_manifest(m: &Manifest) -> std::result::Result<(), String> {
     let lists = [
-        &m.model, &m.masks, &m.denoise, &m.faces, &m.repair, &m.animals, &m.upscale, &m.relight,
+        &m.model,
+        &m.masks,
+        &m.denoise,
+        &m.faces,
+        &m.repair,
+        &m.animals,
+        &m.upscale,
+        &m.relight,
+        &m.masks_pro,
+        &m.faces_pro,
+        &m.clip_pro,
+        &m.animals_tier2,
+        &m.animals_tier3,
     ];
     for f in lists.into_iter().flatten() {
         if !is_plain_name(&f.name) {
@@ -691,6 +813,21 @@ pub struct Status {
     /// Oberflächenmodell für die Neubelichtung installiert
     pub relight_ready: bool,
     pub relight_download_size: u64,
+    /// Pro-Motivmodell (BiRefNet Lite, MIT) installiert
+    pub masks_pro_ready: bool,
+    pub masks_pro_download_size: u64,
+    /// Pro-Gesichtsmodell (AuraFace-v1, Apache 2.0) installiert
+    pub faces_pro_ready: bool,
+    pub faces_pro_download_size: u64,
+    /// Pro-Such-/Schlagwortmodell (SigLIP 2 B/16-224 q8, Apache 2.0) installiert
+    pub clip_pro_ready: bool,
+    pub clip_pro_download_size: u64,
+    /// BioCLIP-Wörterbuch Stufe 2 (erweitert, GitHub) installiert
+    pub animals_tier2_ready: bool,
+    pub animals_tier2_download_size: u64,
+    /// BioCLIP-Wörterbuch Stufe 3 (vollständig, GitHub) installiert
+    pub animals_tier3_ready: bool,
+    pub animals_tier3_download_size: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -776,6 +913,11 @@ pub fn status(data_dir: &Path) -> Status {
     let (repair_ready, repair_download_size) = need(Component::Repair);
     let (animals_ready, animals_download_size) = need(Component::Animals);
     let (relight_ready, relight_download_size) = need(Component::Relight);
+    let (masks_pro_ready, masks_pro_download_size) = need(Component::MasksPro);
+    let (faces_pro_ready, faces_pro_download_size) = need(Component::FacesPro);
+    let (clip_pro_ready, clip_pro_download_size) = need(Component::ClipPro);
+    let (animals_tier2_ready, animals_tier2_download_size) = need(Component::AnimalsTier2);
+    let (animals_tier3_ready, animals_tier3_download_size) = need(Component::AnimalsTier3);
     // Entrauschen: geladen wird die PyTorch-Datei, fertig ist es erst mit dem
     // daraus erzeugten ONNX-Modell – daher nicht über die Dateiliste.
     let denoise_ready = denoise_dir(data_dir).join(DENOISE_MODEL).is_file();
@@ -814,6 +956,16 @@ pub fn status(data_dir: &Path) -> Status {
     Status {
         relight_ready,
         relight_download_size,
+        masks_pro_ready,
+        masks_pro_download_size,
+        faces_pro_ready,
+        faces_pro_download_size,
+        clip_pro_ready,
+        clip_pro_download_size,
+        animals_tier2_ready,
+        animals_tier2_download_size,
+        animals_tier3_ready,
+        animals_tier3_download_size,
         upscale_ready,
         upscale_download_size,
         animals_ready,
@@ -1106,6 +1258,8 @@ fn install_gpu_runtime(
     let res = (|| -> Result<()> {
         if let Some(sha) = &spec.sha256 {
             accel::verify_sha256(&tmp, sha)?;
+        } else {
+            check_length(&tmp, spec.size)?;
         }
         // In einen Zwischenordner entpacken und erst vollständig umbenennen –
         // eine halb installierte Laufzeit würde beim Start geladen.
@@ -1566,6 +1720,9 @@ fn extract_entry(archive: &Path, url: &str, entry: &str, target: &Path) -> Resul
         let name = (0..zip.len())
             .filter_map(|i| {
                 let f = zip.by_index(i).ok()?;
+                if f.is_dir() {
+                    return None;
+                }
                 f.name().ok().map(|n| n.into_owned())
             })
             .find(|n| n.ends_with(entry));

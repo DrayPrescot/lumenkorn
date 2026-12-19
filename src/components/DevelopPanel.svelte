@@ -246,7 +246,7 @@
     </section>
     {#each groups as g (g.id)}
       <details open>
-        <summary tabindex="-1">{g.title}</summary>
+        <summary>{g.title}</summary>
         <div class="sliders">
           {#each g.sliders as s (s.key)}
             {#if s.key === "temperature" && dev.asShotKelvin}
@@ -297,7 +297,7 @@
     <CurveSection />
 
     <details open>
-      <summary tabindex="-1">{t("Objektiv")}</summary>
+      <summary>{t("Objektiv")}</summary>
       <label class="check" class:off={!dev.lensInfo}>
         <input type="checkbox" checked={dev.params.lensCorrection} disabled={!dev.lensInfo} onchange={(e) => dev.setLens(e.currentTarget.checked)} />
         {t("Objektivkorrektur")}
@@ -367,7 +367,7 @@
       <p class="dn-note">{t("Die KI ist in den Einstellungen ausgeschaltet.")}</p>
     {:else if !lib.ai?.denoiseReady}
       <p class="dn-note">{t("Entfernt Bildrauschen mit DRUNet, ohne Details zu verwischen. Benötigt einmalig etwa {n} MB.", { n: Math.round((lib.ai?.denoiseDownloadSize ?? 131e6) / 1e6) })}</p>
-      <button class="btn small" disabled={lib.aiPending("denoise")} onclick={() => api.aiDownload("denoise").then(() => lib.refreshAi())}>
+      <button class="btn small" disabled={lib.aiPending("denoise")} onclick={() => api.aiDownload("denoise").then(() => lib.refreshAi()).catch((e) => lib.notify(String(e), "error"))}>
         {lib.aiDownload?.component === "denoise" ? t("Wird geladen …") : lib.aiPending("denoise") ? t("Wartet …") : t("Herunterladen")}
       </button>
     {:else}

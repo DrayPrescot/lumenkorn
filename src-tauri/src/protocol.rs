@@ -267,7 +267,6 @@ fn serve(state: &AppState, path: &str) -> Served {
                 Some(b) => Response::builder()
                     .header(header::CONTENT_TYPE, "image/png")
                     .header(header::CACHE_CONTROL, "public, max-age=86400")
-                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                     .body(b)
                     .unwrap(),
                 None => status(StatusCode::NOT_FOUND),
@@ -329,7 +328,6 @@ fn jpeg(bytes: Vec<u8>) -> Response<Vec<u8>> {
         .header(header::CONTENT_TYPE, "image/jpeg")
         // Die URL enthält eine Version (?v=…), ändert sich also bei neuem Inhalt.
         .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .body(bytes)
         .unwrap()
 }

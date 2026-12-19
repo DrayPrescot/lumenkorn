@@ -32,7 +32,7 @@ pub(super) fn with_index<T>(
         Some(idx) => idx,
         None => {
             // Rund 2 KB je Foto (bei 85 000 Fotos 170 MB): nicht unter der Katalogsperre
-            let rows = crate::read_catalog(state, |c| c.embeddings(MODEL_KEY))?;
+            let rows = crate::read_catalog(state, |c| c.embeddings(active_model_key(state)))?;
             let dim = rows.first().map_or(0, |(_, b)| b.len() / 4);
             let mut idx = EmbeddingIndex::with_capacity(rows.len(), dim);
             for (id, bytes) in rows {
@@ -139,7 +139,10 @@ pub(crate) fn embeddings_for(
     // Index nicht geladen: Nur die gefragten Vektoren lesen, nicht alle (bis ~200 MB
     // bei 100 000 Fotos). Das gilt auch bei ausgeschalteter KI, die Vektoren liegen
     // schon im Katalog.
-    let rows = state.catalog.locked().embeddings_of(MODEL_KEY, ids);
+    let rows = state
+        .catalog
+        .locked()
+        .embeddings_of(active_model_key(state), ids);
     rows.unwrap_or_default()
         .into_iter()
         .map(|(id, bytes)| (id, from_bytes(&bytes)))
