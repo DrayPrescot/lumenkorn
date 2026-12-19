@@ -3273,7 +3273,7 @@ dependencies = [
 
 [[package]]
 name = "lumenkorn"
-version = "1.2.19"
+version = "1.2.20"
 dependencies = [
  "apple-native-keyring-store",
  "base64 0.23.1",
@@ -3307,7 +3307,7 @@ dependencies = [
 
 [[package]]
 name = "lumenkorn-ai"
-version = "1.2.19"
+version = "1.2.20"
 dependencies = [
  "flate2",
  "image",
@@ -3330,7 +3330,7 @@ dependencies = [
 
 [[package]]
 name = "lumenkorn-core"
-version = "1.2.19"
+version = "1.2.20"
 dependencies = [
  "blake3",
  "image",
@@ -3351,7 +3351,7 @@ dependencies = [
 
 [[package]]
 name = "lumenkorn-develop"
-version = "1.2.19"
+version = "1.2.20"
 dependencies = [
  "bytemuck",
  "exr",

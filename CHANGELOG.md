@@ -6,6 +6,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.20] – 2026-12-19
+
+### Changed
+- Updated dependencies: Svelte 5.60, Vite 8.4, Tauri CLI 2.13, the Tauri dialog plugin 2.9,
+  ureq 3.6, zip 9.9, sha2 0.11.3 and a few smaller patch releases.
+
 ## [1.2.19] – 2026-12-13
 
 ### Security
