@@ -1452,3 +1452,62 @@ mod copy_tests {
         assert_eq!(cat.image_tags(to).unwrap().len(), 1);
     }
 }
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+    use lumenkorn_develop::params::{MaskLayer, MaskShape, Stroke};
+
+    /// Übertragen auf viele Fotos liest deren Stand in einer Abfrage. Alte
+    /// Bearbeitungen müssen dabei wie in `develop_params` nachgerüstet werden:
+    /// Mit Pinselmaske und ohne `lensCorrection` bleibt die Objektivkorrektur
+    /// aus, sonst verrutschte die Maske zum Rand hin.
+    #[test]
+    fn transfer_keeps_lens_correction_off_for_old_brush_edits() {
+        let mut cat = Catalog::open_in_memory().unwrap();
+        let ids = tests_support::insert_dummy_images(&mut cat, 2);
+        let brush = MaskLayer {
+            id: "m1".into(),
+            shapes: vec![MaskShape::Brush {
+                strokes: vec![Stroke {
+                    points: vec![[0.5, 0.5]],
+                    radius: 0.05,
+                    feather: 0.5,
+                    opacity: 1.0,
+                    erase: false,
+                }],
+                subtract: false,
+            }],
+            ..Default::default()
+        };
+        let old = DevelopParams {
+            masks: vec![brush],
+            ..Default::default()
+        };
+        let mut json = serde_json::to_value(&old).unwrap();
+        json.as_object_mut().unwrap().remove("lensCorrection");
+        cat.conn
+            .execute(
+                "INSERT INTO edits (image_id, name, params, is_current, created_at, updated_at)
+                 VALUES (?1, 'Aktuell', ?2, 1, 0, 0)",
+                params![ids[0], json.to_string()],
+            )
+            .unwrap();
+        assert!(!cat.develop_params(ids[0]).unwrap().lens_correction);
+
+        let source = DevelopParams {
+            exposure: 0.5,
+            ..Default::default()
+        };
+        cat.transfer_develop(&ids, &source, Default::default())
+            .unwrap();
+        let after = cat.develop_params(ids[0]).unwrap();
+        assert!(!after.lens_correction, "Objektivkorrektur eingeschaltet");
+        assert_eq!(after.masks.len(), 1);
+        assert_eq!(after.exposure, 0.5);
+        // Foto ohne Bearbeitung: wie bisher mit Standardwerten gemischt
+        let fresh = cat.develop_params(ids[1]).unwrap();
+        assert_eq!(fresh.exposure, 0.5);
+        assert!(fresh.lens_correction);
+    }
+}

@@ -159,7 +159,7 @@
       toggleFullscreen();
       return;
     }
-    if (isTyping(e) || exportIds || renameIds || deleteImages || deleteOriginals || lib.merge || lib.importOpen) return;
+    if (isTyping(e) || lib.contextMenu || exportIds || renameIds || deleteImages || deleteOriginals || lib.merge || lib.importOpen) return;
     // Personen-, Album- und Diashow-Ansicht: Kein Foto ist zu sehen – Bewerten oder
     // Ablehnen träfe unbemerkt das zuletzt gewählte
     const noPhoto = lib.mode === "library" && (lib.view === "people" || lib.view === "album" || lib.view === "slideshow" || lib.view === "stats");
@@ -370,8 +370,25 @@
       ? ` (${t("{done} von {total}", { done: lib.mergeProgress.done, total: lib.mergeProgress.total })})`
       : " …"}
   </div>
-{:else if lib.message}
-  <div class="toast" class:error={lib.message.kind === "error"} role="status">{lib.message.text}</div>
+{/if}
+
+{#if lib.message}
+  <div
+    class="toast message"
+    class:error={lib.message.kind === "error"}
+    class:stacked={Boolean(
+      (dev.exportProgress && !dev.exportProgress.finished) ||
+      (originals.progress && !originals.progress.finished) ||
+      (superres.progress && !superres.progress.finished) ||
+      (archive.progress && !archive.progress.finished) ||
+      (lib.importRunning && lib.importProgress && !lib.importOpen) ||
+      (lib.mergeProgress && !lib.mergeProgress.finished && !lib.merge)
+    )}
+    role={lib.message.kind === "error" ? "alert" : "status"}
+  >
+    <span>{lib.message.text}</span>
+    <button class="btn quiet" aria-label={t("Schließen")} onclick={() => (lib.message = null)}>×</button>
+  </div>
 {/if}
 
 <style>
@@ -412,6 +429,14 @@
   }
   .toast.error {
     border-color: var(--reject);
+  }
+  .toast.message {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .toast.message.stacked {
+    bottom: 68px;
   }
   .toast.archive {
     display: flex;

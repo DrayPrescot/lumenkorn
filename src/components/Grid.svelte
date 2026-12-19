@@ -234,7 +234,8 @@
     transition: opacity 0.12s;
     text-shadow: none;
   }
-  .cell:hover .raw {
+  .cell:hover .raw,
+  .cell:focus-visible .raw {
     opacity: 1;
   }
   .empty {

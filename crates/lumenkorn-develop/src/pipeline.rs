@@ -1255,7 +1255,7 @@ pub(crate) fn global_white_balance(p: &DevelopParams, as_shot: Option<f32>) -> c
         }
     };
     let m: crate::wb::WbMatrix = std::array::from_fn(|r| k[r].map(|v| v * rel[r]));
-    let y = luma(crate::wb::apply_wb(&m, [1.0, 1.0, 1.0]));
+    let y = luma(crate::wb::apply_wb(&m, [1.0, 1.0, 1.0])).max(1e-6);
     m.map(|r| r.map(|v| v / y))
 }
 
@@ -1360,30 +1360,37 @@ fn fit_gamut(c: [f32; 3], y: f32) -> [f32; 3] {
 /// Unscharf maskieren auf der Helligkeit mit kleiner Schwelle gegen Rauschen.
 fn sharpen(img: &ImageF32, amount: f32) -> ImageF32 {
     let (w, h) = (img.width, img.height);
+    if w == 0 || h == 0 {
+        return img.clone();
+    }
     let y: Vec<f32> = img.data.par_iter().map(|c| luma(*c)).collect();
-    let at = |x: isize, yy: isize| {
-        y[(yy.clamp(0, h as isize - 1) as usize) * w + x.clamp(0, w as isize - 1) as usize]
-    };
-    let data = img
-        .data
-        .par_iter()
+    let mut data = vec![[0.0f32; 3]; w * h];
+    data.par_chunks_mut(w)
+        .zip(img.data.par_chunks(w))
         .enumerate()
-        .map(|(i, c)| {
-            let (x, yy) = ((i % w) as isize, (i / w) as isize);
-            // 3×3-Gauß
-            let blur = (4.0 * at(x, yy)
-                + 2.0 * (at(x - 1, yy) + at(x + 1, yy) + at(x, yy - 1) + at(x, yy + 1))
-                + at(x - 1, yy - 1)
-                + at(x + 1, yy - 1)
-                + at(x - 1, yy + 1)
-                + at(x + 1, yy + 1))
-                / 16.0;
-            let d = y[i] - blur;
-            let d = if d.abs() < SHARPEN_THRESHOLD { 0.0 } else { d };
-            let delta = amount * SHARPEN_GAIN * d;
-            fit_gamut([c[0] + delta, c[1] + delta, c[2] + delta], y[i] + delta)
-        })
-        .collect();
+        .for_each(|(yy, (out_row, src_row))| {
+            let r_prev = &y[yy.saturating_sub(1) * w..][..w];
+            let r_curr = &y[yy * w..][..w];
+            let r_next = &y[(yy + 1).min(h - 1) * w..][..w];
+            for x in 0..w {
+                let xl = x.saturating_sub(1);
+                let xr = (x + 1).min(w - 1);
+                // 3×3-Gauß
+                let blur = (4.0 * r_curr[x]
+                    + 2.0 * (r_curr[xl] + r_curr[xr] + r_prev[x] + r_next[x])
+                    + r_prev[xl]
+                    + r_prev[xr]
+                    + r_next[xl]
+                    + r_next[xr])
+                    / 16.0;
+                let yi = r_curr[x];
+                let d = yi - blur;
+                let d = if d.abs() < SHARPEN_THRESHOLD { 0.0 } else { d };
+                let delta = amount * SHARPEN_GAIN * d;
+                let c = src_row[x];
+                out_row[x] = fit_gamut([c[0] + delta, c[1] + delta, c[2] + delta], yi + delta);
+            }
+        });
     ImageF32 {
         width: w,
         height: h,

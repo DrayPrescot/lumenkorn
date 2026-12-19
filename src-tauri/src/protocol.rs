@@ -30,6 +30,17 @@ pub fn handle<R: tauri::Runtime>(
 ) {
     let app = ctx.app_handle().clone();
     let path = req.uri().path().to_string();
+    // Nur die eigene Oberfläche darf die Bilder per CORS lesen (Diashow-Video
+    // lädt sie mit `crossOrigin` und zeichnet sie auf eine Leinwand)
+    let cors = req
+        .headers()
+        .get(header::ORIGIN)
+        .filter(|o| o.to_str().is_ok_and(is_app_origin))
+        .cloned();
+    let responder = CorsResponder {
+        inner: responder,
+        origin: cors,
+    };
 
     // Dekodieren kann dauern – nie im Event-Loop. Feste Arbeiter statt eines
     // Threads je Anfrage (Scrollen durch 50 000 Fotos erzeugte Tausende), die
@@ -64,6 +75,33 @@ pub fn handle<R: tauri::Runtime>(
             }
         }
     }));
+}
+
+/// Origins der eigenen Oberfläche: `tauri://localhost` (macOS, Linux),
+/// `http(s)://tauri.localhost` (Windows, Android) und im Entwicklungsbuild der
+/// Vite-Server aus `devUrl`. Andere Origins bekommen keine CORS-Freigabe.
+fn is_app_origin(origin: &str) -> bool {
+    matches!(
+        origin,
+        "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
+    ) || (cfg!(debug_assertions) && origin == "http://localhost:1420")
+}
+
+/// Antwortet und gibt einem erlaubten Origin dabei die CORS-Freigabe
+struct CorsResponder {
+    inner: UriSchemeResponder,
+    origin: Option<header::HeaderValue>,
+}
+
+impl CorsResponder {
+    fn respond(self, mut response: Response<Vec<u8>>) {
+        if let Some(origin) = self.origin {
+            let h = response.headers_mut();
+            h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+            h.insert(header::VARY, header::HeaderValue::from_static("Origin"));
+        }
+        self.inner.respond(response);
+    }
 }
 
 /// Antwort einer Bildanfrage
@@ -267,7 +305,6 @@ fn serve(state: &AppState, path: &str) -> Served {
                 Some(b) => Response::builder()
                     .header(header::CONTENT_TYPE, "image/png")
                     .header(header::CACHE_CONTROL, "public, max-age=86400")
-                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                     .body(b)
                     .unwrap(),
                 None => status(StatusCode::NOT_FOUND),
@@ -329,11 +366,34 @@ fn jpeg(bytes: Vec<u8>) -> Response<Vec<u8>> {
         .header(header::CONTENT_TYPE, "image/jpeg")
         // Die URL enthält eine Version (?v=…), ändert sich also bei neuem Inhalt.
         .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .body(bytes)
         .unwrap()
 }
 
 fn status(code: StatusCode) -> Response<Vec<u8>> {
     Response::builder().status(code).body(Vec::new()).unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_app_origin;
+
+    #[test]
+    fn only_the_app_origins_get_cors() {
+        // Windows/Android, macOS/Linux
+        assert!(is_app_origin("http://tauri.localhost"));
+        assert!(is_app_origin("https://tauri.localhost"));
+        assert!(is_app_origin("tauri://localhost"));
+        // Fremde Seiten und ähnlich aussehende Namen nicht
+        assert!(!is_app_origin("null"));
+        assert!(!is_app_origin("https://example.com"));
+        assert!(!is_app_origin("http://tauri.localhost.example.com"));
+        assert!(!is_app_origin("http://lw.localhost"));
+        assert!(!is_app_origin("http://localhost:5179"));
+        // Vite-Server aus `devUrl` nur im Entwicklungsbuild
+        assert_eq!(
+            is_app_origin("http://localhost:1420"),
+            cfg!(debug_assertions)
+        );
+    }
 }

@@ -137,15 +137,15 @@
     </ZoomView>
 
     {#if dev.maskBusy}
-      <div class="status">{dev.maskBusy}</div>
+      <div class="status" role="status" aria-live="polite">{dev.maskBusy}</div>
     {/if}
 
     {#if dev.loading}
-      <div class="status">{dev.raw ? t("RAW wird entwickelt …") : t("Wird geladen …")}</div>
+      <div class="status" role="status" aria-live="polite">{dev.raw ? t("RAW wird entwickelt …") : t("Wird geladen …")}</div>
     {/if}
 
     {#if before}
-      <div class="tag">{t("Vorher")}</div>
+      <div class="tag" role="status" aria-live="polite">{t("Vorher")}</div>
     {/if}
 
   </div>

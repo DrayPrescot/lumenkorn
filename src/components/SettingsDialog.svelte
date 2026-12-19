@@ -182,7 +182,10 @@
                   max="1000"
                   step="1"
                   value={lib.previewCacheGb}
-                  onchange={(e) => lib.setPreviewCacheGb(e.currentTarget.valueAsNumber)}
+                  onchange={(e) => {
+                    const v = e.currentTarget.valueAsNumber;
+                    if (Number.isFinite(v)) lib.setPreviewCacheGb(v);
+                  }}
                 />
                 GB
               </label>

@@ -49,10 +49,17 @@ pub fn write(img: &ImageF32, path: &Path, scene_linear: bool) -> Result<()> {
             (h(p[0]), h(p[1]), h(p[2]))
         }),
     );
+    let mut image = Image::from_layer(layer);
+    image.attributes.chromaticities = Some(exr::meta::attribute::Chromaticities {
+        red: Vec2(0.6400, 0.3300),
+        green: Vec2(0.3000, 0.6000),
+        blue: Vec2(0.1500, 0.0600),
+        white: Vec2(0.3127, 0.3290),
+    });
     // Atomar (eindeutiger Temp-Name): zwei gleichzeitige Schreibvorgänge zur
     // selben Datei (Doppelklick, zwei Fenster) dürfen sich nicht überschreiben.
     crate::fsutil::write_atomic_with(path, |tmp| {
-        Image::from_layer(layer)
+        image
             .write()
             .to_file(tmp)
             .map_err(|e| std::io::Error::other(e.to_string()))

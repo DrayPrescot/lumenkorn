@@ -6,6 +6,35 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+- Photos and previews may be read across origins only by Lumenkorn's own interface instead of
+  any origin.
+- The MCP server accepts at most 500 photo IDs per call and checks masks added by an agent like
+  every other edit.
+- Nextcloud: IPv6 loopback addresses count as local, and share expiry dates must be a real
+  date.
+- AI runtime downloads without a checksum are checked for their size, and folders inside zip
+  archives are skipped when looking for a file.
+
+### Changed
+- Faster: the vertical blur for local adjustments (about three times), sharpening, the guided
+  filter, the data handling around AI denoise, and copying settings to many photos (one query
+  instead of one per photo). The GPU reuses its buffers for curves, lights and shadows.
+- Messages are no longer hidden by a running progress bar, can be closed, and errors are
+  announced to screen readers.
+- Dialogs keep the keyboard focus inside and give it back when they close.
+- Sliders accept a typed unit (such as “K” or “EV”), take fine steps with Alt and the arrow
+  keys and are announced as spin buttons.
+- Context menus stay on screen and scroll when they are long; scrolling inside them no longer
+  closes them, and shortcuts no longer reach the photos behind an open menu.
+- EXR files from HDR, panorama and focus stacking record their color space (Rec.709, D65).
+
+### Fixed
+- Failed AI downloads in Develop and Repair, dismissing the AI notice and cancelling a download
+  now report errors instead of failing silently.
+- Escape closes the menus for adding masks and repairs.
+- White balance can no longer divide by zero with extreme settings.
+
 ## [1.2.20] – 2026-12-19
 
 ### Changed

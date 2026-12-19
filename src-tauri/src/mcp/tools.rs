@@ -129,6 +129,7 @@ pub(super) fn int(a: &Value, k: &str) -> Result<i64, String> {
         .and_then(Value::as_i64)
         .ok_or_else(|| format!("`{k}` (integer) is required"))
 }
+pub(super) const MAX_IDS: usize = 500;
 pub(super) fn ids(a: &Value, k: &str) -> Result<Vec<i64>, String> {
     let v: Vec<i64> = arg(a, k)
         .and_then(Value::as_array)
@@ -136,6 +137,12 @@ pub(super) fn ids(a: &Value, k: &str) -> Result<Vec<i64>, String> {
         .unwrap_or_default();
     if v.is_empty() {
         return Err(format!("`{k}` (list of photo ids) is required"));
+    }
+    if v.len() > MAX_IDS {
+        return Err(format!(
+            "`{k}` accepts at most {MAX_IDS} photo ids per call (got {})",
+            v.len()
+        ));
     }
     Ok(v)
 }
@@ -1032,6 +1039,7 @@ pub(super) async fn add_mask(app: &AppHandle, a: &Value) -> ToolResult {
         }],
         adjust,
     });
+    let p = p.sanitized();
     crate::develop::develop_save(app.clone(), state.clone(), vec![id], p).map_err(e)?;
     changed(app, &[id]);
     text(json!({ "added": kind, "coverage": (r.coverage * 1000.0).round() / 1000.0 }))

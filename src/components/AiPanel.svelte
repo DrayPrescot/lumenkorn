@@ -179,8 +179,12 @@
         <button
           class="btn"
           onclick={async () => {
-            await api.aiDismissNotice();
-            await lib.refreshAi();
+            try {
+              await api.aiDismissNotice();
+              await lib.refreshAi();
+            } catch (e) {
+              lib.notify(String(e), "error");
+            }
           }}>{t("Verstanden")}</button
         >
       </div>
@@ -211,7 +215,7 @@
         </div>
         <progress max="100" value={pct ?? undefined}></progress>
         <div class="actions">
-          <button class="btn quiet" onclick={() => api.aiCancelDownload()}>{t("Abbrechen")}</button>
+          <button class="btn quiet" onclick={() => api.aiCancelDownload().catch((e) => lib.notify(String(e), "error"))}>{t("Abbrechen")}</button>
           {#if lib.aiDownload.queued.length}
             <span class="muted small">{t("Danach noch {n} weitere", { n: lib.aiDownload.queued.length })}</span>
           {/if}

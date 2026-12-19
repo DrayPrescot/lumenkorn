@@ -1,9 +1,10 @@
 <script lang="ts">
   // Gemeinsamer Rahmen für modale Dialoge: fängt Tastatureingaben ab (mit
-  // Ausnahme von F11 fürs Vollbild), schließt bei Escape und Klick auf den
+  // Ausnahme von F11 fürs Vollbild), hält den Tastaturfokus im Dialog, stellt
+  // ihn beim Schließen wieder her, schließt bei Escape und Klick auf den
   // Hintergrund (sofern nicht beschäftigt) und setzt `role="dialog"` sowie
   // `aria-modal="true"` einheitlich.
-  import type { Snippet } from "svelte";
+  import { onMount, type Snippet } from "svelte";
 
   let {
     onclose,
@@ -23,8 +24,53 @@
     children: Snippet;
   } = $props();
 
+  let dialogEl: HTMLDivElement | undefined;
+  // Schon beim Erzeugen merken, nicht erst in onMount: Bis dahin kann ein
+  // Element im Dialog (autofocus) den Fokus genommen haben
+  const prevFocus: HTMLElement | null = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+  const FOCUSABLE =
+    'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+  function focusables(): HTMLElement[] {
+    if (!dialogEl) return [];
+    return [...dialogEl.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+      (el) => el.offsetParent !== null || el === document.activeElement,
+    );
+  }
+
+  onMount(() => {
+    if (!dialogEl?.contains(document.activeElement)) {
+      const list = focusables();
+      (list[0] ?? dialogEl)?.focus();
+    }
+    return () => {
+      if (prevFocus?.isConnected) prevFocus.focus();
+    };
+  });
+
   function onkeydown(e: KeyboardEvent) {
     if (e.key === "F11") return; // Vollbild bleibt auch bei offenem Dialog erreichbar
+    if (e.key === "Tab" && dialogEl) {
+      const list = focusables();
+      if (list.length === 0) {
+        e.preventDefault();
+        dialogEl.focus();
+      } else {
+        const first = list[0];
+        const last = list[list.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey && (active === first || !dialogEl.contains(active))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (active === last || !dialogEl.contains(active))) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+      e.stopPropagation();
+      return;
+    }
     e.stopPropagation();
     if (e.key === "Escape" && !busy) {
       onclose();
@@ -39,6 +85,7 @@
 <div class="backdrop" style:z-index={zIndex} role="presentation" onclick={() => !busy && onclose()}>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
   <div
+    bind:this={dialogEl}
     class="modal"
     style:--modal-w={width}
     role="dialog"

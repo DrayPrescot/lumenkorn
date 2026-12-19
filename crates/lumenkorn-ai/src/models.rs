@@ -1106,6 +1106,8 @@ fn install_gpu_runtime(
     let res = (|| -> Result<()> {
         if let Some(sha) = &spec.sha256 {
             accel::verify_sha256(&tmp, sha)?;
+        } else {
+            check_length(&tmp, spec.size)?;
         }
         // In einen Zwischenordner entpacken und erst vollständig umbenennen –
         // eine halb installierte Laufzeit würde beim Start geladen.
@@ -1566,6 +1568,9 @@ fn extract_entry(archive: &Path, url: &str, entry: &str, target: &Path) -> Resul
         let name = (0..zip.len())
             .filter_map(|i| {
                 let f = zip.by_index(i).ok()?;
+                if f.is_dir() {
+                    return None;
+                }
                 f.name().ok().map(|n| n.into_owned())
             })
             .find(|n| n.ends_with(entry));
