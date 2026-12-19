@@ -9,8 +9,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [1.2.20] – 2026-12-19
 
 ### Changed
-- Updated dependencies: Svelte 5.60, Vite 8.4, Tauri CLI 2.13, the Tauri dialog plugin 2.9,
-  ureq 3.6, zip 9.9, sha2 0.11.3 and a few smaller patch releases.
+- Updated dependencies: Tauri 2.13 (with the dialog plugin 2.9), Svelte 5.60, Vite 8.4,
+  ureq 3.6, zip 9.9, sha2 0.11.3 and a few smaller patch releases. Building Lumenkorn now
+  needs Rust 1.94 or newer.
 
 ## [1.2.19] – 2026-12-13
 
