@@ -19,6 +19,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
   "von innen"), inflected forms ("rotes", "Häuser") and compound words ("Frühstückstisch" →
   "breakfast table"). In a test with 30 new queries on a real catalog, 62 % of the first 12
   results fit the query instead of 40 %; English typed by hand reached 64 %.
+- Map: photo clusters now use Leaflet.markercluster 2.0. A cluster can be reached with Tab and
+  opened with Enter, and screen readers announce how many photos it holds.
 
 ## [1.2.20] – 2026-12-19
 

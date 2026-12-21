@@ -6,7 +6,6 @@
   import { onMount, untrack } from "svelte";
   import L from "leaflet";
   import "leaflet/dist/leaflet.css";
-  import "leaflet.markercluster/dist/MarkerCluster.css";
   import { api, tileUrlTemplate, type PlaceHit } from "../lib/api";
   import { lib } from "../lib/store.svelte";
   import { t } from "../lib/i18n";
@@ -16,9 +15,17 @@
 
   const PHOTOS = "application/x-lumenkorn-photos";
 
+  // Leaflet.markercluster 2 bringt Typen für Leaflet 2 mit; gegen die Typen von
+  // Leaflet 1.9 fehlt ihnen die Basisklasse. Daher hier nur, was wir nutzen.
+  type MarkerCluster = L.Marker & { getChildCount(): number; getAllChildMarkers(): L.Marker[] };
+  type MarkerClusterGroup = L.FeatureGroup & {
+    addLayers(layers: L.Layer[]): unknown;
+    removeLayers(layers: L.Layer[]): unknown;
+  };
+
   let el: HTMLDivElement;
   let map: L.Map | undefined;
-  let cluster: L.MarkerClusterGroup | undefined;
+  let cluster: MarkerClusterGroup | undefined;
   /** Marker je Foto mit Ort; Position zum Abgleich mit der Liste */
   const markers = new Map<number, { m: L.Marker; lat: number; lon: number }>();
   let ready = $state(false);
@@ -66,9 +73,8 @@
 
   onMount(() => {
     let disposed = false;
-    // markercluster erwartet Leaflet als globales `L`
-    (window as unknown as { L: typeof L }).L = L;
-    import("leaflet.markercluster").then(() => {
+    // Erst beim Öffnen der Karte laden (eigenes Bundle)
+    import("leaflet.markercluster").then((mc) => {
       if (disposed) return;
       map = L.map(el, { worldCopyJump: true, zoomControl: true, attributionControl: true }).setView([30, 10], 2);
       map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
@@ -76,19 +82,29 @@
         maxZoom: 19,
         attribution: `© <a href="https://www.openstreetmap.org/copyright">${t("OpenStreetMap-Mitwirkende")}</a>`,
       }).addTo(map);
-      cluster = L.markerClusterGroup({
+      const Group = mc.MarkerClusterGroup as unknown as new (options: {
+        chunkedLoading: boolean;
+        showCoverageOnHover: boolean;
+        spiderfyOnMaxZoom: boolean;
+        maxClusterRadius: number;
+        iconCreateFunction: (c: MarkerCluster) => L.DivIcon;
+        clusterLabel: (c: MarkerCluster) => string;
+      }) => MarkerClusterGroup;
+      cluster = new Group({
         chunkedLoading: true,
         showCoverageOnHover: false,
         spiderfyOnMaxZoom: true,
         maxClusterRadius: 50,
-        iconCreateFunction: (c) => {
+        iconCreateFunction: (c: MarkerCluster) => {
           const n = c.getChildCount();
           const size = n < 10 ? 30 : n < 100 ? 36 : n < 1000 ? 42 : 50;
           return L.divIcon({ className: "geo-cluster", iconSize: [size, size], html: `<span>${n}</span>` });
         },
+        // Bündel sind Knöpfe (Tab, Enter); Screenreader lesen diesen Namen vor
+        clusterLabel: (c: MarkerCluster) => t("{n} Fotos", { n: c.getChildCount() }),
       });
       // Bündel anklicken: dessen Fotos auswählen (Strg: hinzufügen) und hinzoomen
-      cluster.on("clusterclick", (e: L.LeafletEvent & { layer: L.MarkerCluster; originalEvent?: MouseEvent }) => {
+      cluster.on("clusterclick", (e: L.LeafletEvent & { layer: MarkerCluster; originalEvent?: MouseEvent }) => {
         const ids = e.layer.getAllChildMarkers().map((m: L.Marker) => (m.options as { photoId: number }).photoId);
         const ev = (e as unknown as { originalEvent?: MouseEvent }).originalEvent;
         selectIds(ids, !!(ev?.ctrlKey || ev?.metaKey));
@@ -560,6 +576,11 @@
     color: #1b1b1b;
     font-weight: 600;
     font-size: 12px;
+  }
+  .map :global(.geo-cluster:focus-visible) {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 5px var(--accent);
   }
   .map :global(.geo-pin span) {
     display: block;
