@@ -6,6 +6,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.21] – 2026-12-21
+
 ### Added
 - Animal species: Settings → AI offers two larger species lists for BioCLIP 2, one for all
   continents (about 34,000 species) and one worldwide (about 100,000), downloaded from GitHub.
@@ -21,6 +23,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
   results fit the query instead of 40 %; English typed by hand reached 64 %.
 - Map: photo clusters now use Leaflet.markercluster 2.0. A cluster can be reached with Tab and
   opened with Enter, and screen readers announce how many photos it holds.
+- Updated dependencies: rusqlite 0.44 (SQLite 3.55), Svelte 5.61, Vite 8.4.2 and a few smaller
+  patch releases.
 
 ## [1.2.20] – 2026-12-19
 
