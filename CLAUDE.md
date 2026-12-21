@@ -128,6 +128,10 @@ auch, wenn eine Änderung gerade anders einfacher wäre. Bevor du etwas in diese
 - Die Katalogsperre teilt sich die Oberfläche. Unter ihr nur SQL: kein `canonicalize`,
   `is_file`, `WalkDir`, keine Dekodierung (auf einem schlafenden NAS sind das Sekunden).
   `match x.locked().y() { … }` hält die Sperre über den ganzen `match`: erst binden.
+- Dasselbe gilt in einem Struct-Ausdruck und in Funktionsargumenten: `Foo { a: m.locked().a, b: f() }`
+  hält `m` bis zum Ende der Anweisung. Sperrt `f` dieselbe Mutex, blockiert sich der Thread selbst
+  und hält sie für immer (`ai_status` hängte so im Dezember 2026 alle Befehle, die die
+  KI-Einstellungen lesen). Jede Sperre in einer eigenen `let`-Anweisung lösen.
 - Längere Leseabfragen über `Catalog::reader()`. Stapel in einer Abfrage (`json_each`)
   oder einer Transaktion, nicht je Foto.
 - Keine Sperren oder Semaphoren um Rayon-Arbeit: Ein wartender Rayon-Thread nimmt andere

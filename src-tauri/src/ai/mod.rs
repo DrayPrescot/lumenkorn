@@ -627,17 +627,25 @@ fn accel_status(state: &AppState) -> AccelStatus {
 #[tauri::command(async)]
 pub fn ai_status(state: State<AppState>) -> Result<AiStatus, Error> {
     let (analyzed, total) = state.catalog.locked().ai_counts()?;
+    // Jede Sperre in einer eigenen Anweisung: In einem Struct-Ausdruck hielte
+    // `settings.locked()` bis zum Ende des Ausdrucks, und `animal_progress`
+    // sperrt die Einstellungen erneut – der Aufruf blockierte sich selbst.
+    let settings = state.ai.settings.locked().clone();
+    let animals_progress = animal_progress(&state);
+    let crash_notice = state.ai.crash_notice.locked().clone();
+    let loaded = state.ai.loaded.locked().is_some();
+    let error = state.ai.load_error.locked().clone();
     Ok(AiStatus {
-        crash_notice: state.ai.crash_notice.locked().clone(),
+        crash_notice,
         accel: accel_status(&state),
         files: models::status(&state.data_dir),
         downloading: state.tasks.download.is_running(),
-        loaded: state.ai.loaded.locked().is_some(),
-        error: state.ai.load_error.locked().clone(),
+        loaded,
+        error,
         analyzed,
         total,
-        settings: state.ai.settings.locked().clone(),
-        animals_progress: animal_progress(&state),
+        settings,
+        animals_progress,
     })
 }
 

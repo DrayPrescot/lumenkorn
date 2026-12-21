@@ -239,14 +239,17 @@ pub struct PeopleStatus {
 pub fn people_status(state: State<AppState>) -> Result<PeopleStatus, Error> {
     let files = models::status(&state.data_dir);
     let (analyzed, total, faces) = state.catalog.locked().face_counts()?;
+    // Sperren einzeln: im Struct-Ausdruck hielten sie bis zu dessen Ende
+    let enabled = state.ai.settings.locked().faces;
+    let error = state.people.load_error.locked().clone();
     Ok(PeopleStatus {
         ready: files.faces_ready,
         download_size: files.faces_download_size,
-        enabled: state.ai.settings.locked().faces,
+        enabled,
         analyzed,
         total,
         faces,
-        error: state.people.load_error.locked().clone(),
+        error,
     })
 }
 
