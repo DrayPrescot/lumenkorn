@@ -34,7 +34,7 @@ dirs = "7"
 ureq = { version = "3", default-features = false }
 base64 = "0.23"
 # Nextcloud: PROPFIND-Antworten lesen, App-Passwort im Anmeldespeicher des Systems
-quick-xml = "0.42"
+quick-xml = "0.43"
 # Anmeldespeicher: keyring-core mit dem Speicher des jeweiligen Systems (keyring 3
 # zog unbetreute zbus-Pakete mit; unter Linux libdbus statt zbus wie bisher)
 keyring-core = "1"
