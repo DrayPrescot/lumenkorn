@@ -18,7 +18,7 @@
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "leaflet": "^1.9.4",
     "leaflet.markercluster": "^2.0.0",
-    "mediabunny": "^1.66.7"
+    "mediabunny": "^1.66.8"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
@@ -26,9 +26,9 @@
     "@tsconfig/svelte": "^5.0.9",
     "@types/leaflet": "^1.9.23",
     "svelte": "^5.61.0",
-    "svelte-check": "^4.8.0",
+    "svelte-check": "^4.8.1",
     "typescript": "^6.0.3",
-    "vite": "^8.4.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   }
 }
